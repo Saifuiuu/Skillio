@@ -625,3 +625,127 @@ export function getRecommendations(params: {
   const query = toQuery(params as Record<string, string | number | undefined | null>);
   return authed<PaginatedJobMatches>(`/matching/recommendations${query}`);
 }
+
+export type CandidateProfile = {
+  user_id: string;
+  full_name: string | null;
+  email: string;
+  headline: string | null;
+  phone: string | null;
+  location: string | null;
+  summary: string | null;
+  skills: string[];
+  linkedin_url: string | null;
+  github_url: string | null;
+  portfolio_url: string | null;
+};
+
+export type CandidateProfileUpdate = Omit<
+  CandidateProfile,
+  "user_id" | "email"
+>;
+
+export type EmployerProfile = {
+  user_id: string;
+  company_name: string | null;
+  website: string | null;
+  industry: string | null;
+  company_size: string | null;
+  location: string | null;
+  description: string | null;
+  linkedin_url: string | null;
+};
+
+export type EmployerProfileUpdate = Omit<EmployerProfile, "user_id">;
+
+export function getCandidateProfile() {
+  return authed<CandidateProfile>("/profiles/candidate");
+}
+
+export function updateCandidateProfile(payload: CandidateProfileUpdate) {
+  return authed<CandidateProfile>("/profiles/candidate", {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getEmployerProfile() {
+  return authed<EmployerProfile>("/profiles/employer");
+}
+
+export function updateEmployerProfile(payload: EmployerProfileUpdate) {
+  return authed<EmployerProfile>("/profiles/employer", {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export type AggregationSource = {
+  provider: "greenhouse" | "lever";
+  board: string;
+  company_name: string;
+};
+
+export type AggregationSourceResult = {
+  provider: string;
+  board: string;
+  status: "succeeded" | "failed";
+  fetched?: number;
+  imported?: number;
+  error?: string;
+};
+
+export type AggregationRun = {
+  id: string;
+  status: "pending" | "running" | "completed" | "failed";
+  requested_sources: AggregationSource[];
+  source_results: AggregationSourceResult[];
+  imported_count: number;
+  error: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+};
+
+export type AggregatedJob = {
+  id: string;
+  title: string;
+  company_name: string;
+  description: string;
+  location: string;
+  apply_url: string;
+  last_seen_at: string;
+};
+
+export type PaginatedAggregatedJobs = {
+  items: AggregatedJob[];
+  total: number;
+  page: number;
+  page_size: number;
+};
+
+export function startJobAggregation(sources: AggregationSource[]) {
+  return authed<AggregationRun>("/admin/jobs/aggregate", {
+    method: "POST",
+    body: JSON.stringify({ sources }),
+  });
+}
+
+export function getJobAggregationRun(runId: string) {
+  return authed<AggregationRun>(`/admin/jobs/aggregate/${runId}`);
+}
+
+export function listJobAggregationRuns(limit = 20) {
+  return authed<AggregationRun[]>(`/admin/jobs/aggregate/runs${toQuery({ limit })}`);
+}
+
+export function listAggregatedJobs(params: {
+  q?: string;
+  location?: string;
+  page?: number;
+  page_size?: number;
+} = {}) {
+  return request<PaginatedAggregatedJobs>(
+    `/aggregated-jobs${toQuery(params as Record<string, string | number | undefined | null>)}`
+  );
+}
