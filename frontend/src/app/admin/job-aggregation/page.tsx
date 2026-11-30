@@ -9,7 +9,9 @@ import { Button } from "@/components/ui/button";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
 import {
+  getAggregationSchedulerStatus,
   listJobAggregationRuns,
+  type AggregationSchedulerStatus,
   startJobAggregation,
   type AggregationRun,
   type AggregationSource,
@@ -27,6 +29,8 @@ export default function JobAggregationPage() {
   const { toast } = useToast();
   const [source, setSource] = useState(EMPTY_SOURCE);
   const [runs, setRuns] = useState<AggregationRun[]>([]);
+  const [schedulerStatus, setSchedulerStatus] =
+    useState<AggregationSchedulerStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -38,7 +42,12 @@ export default function JobAggregationPage() {
 
   const refreshRuns = useCallback(async () => {
     try {
-      setRuns(await listJobAggregationRuns());
+      const [nextRuns, nextStatus] = await Promise.all([
+        listJobAggregationRuns(),
+        getAggregationSchedulerStatus(),
+      ]);
+      setRuns(nextRuns);
+      setSchedulerStatus(nextStatus);
       setError(null);
     } catch {
       setError("Could not load aggregation runs.");
@@ -77,7 +86,7 @@ export default function JobAggregationPage() {
             <p className="text-sm font-medium text-brand">Admin</p>
             <h1 className="mt-1 text-2xl font-semibold text-foreground">Job aggregation</h1>
             <p className="mt-2 text-sm text-muted-foreground">
-              Import public board listings. Requests are restricted to Greenhouse and Lever APIs and obey each host&apos;s robots.txt.
+              Import company careers listings through ordered adapter chains. Public ATS APIs and page-based adapters are handled separately.
             </p>
           </div>
           <Link className="text-sm font-medium text-brand underline" href="/jobs/aggregated">
@@ -85,8 +94,28 @@ export default function JobAggregationPage() {
           </Link>
         </header>
 
+        <section className="rounded-2xl border border-border bg-card p-4 text-sm">
+          <p className="font-medium text-foreground">
+            Next scheduled run:{" "}
+            {schedulerStatus?.next_scheduled_at
+              ? new Date(schedulerStatus.next_scheduled_at).toLocaleString()
+              : schedulerStatus?.scheduler_enabled
+                ? "Scheduler is starting"
+                : "Scheduler disabled"}
+          </p>
+          <p className="mt-1 text-muted-foreground">
+            Startup aggregation {schedulerStatus?.run_on_startup ? "enabled" : "disabled"} ·
+            {" "}startup cooldown {schedulerStatus?.startup_cooldown_minutes ?? 10} min
+          </p>
+        </section>
+
         <form onSubmit={startRun} className="space-y-4 rounded-3xl border border-border bg-card p-6">
           <h2 className="font-semibold text-foreground">Run a source adapter</h2>
+          <p className="text-sm text-muted-foreground">
+            Daily imports run at 03:00 PKT from boards configured in the backend&apos;s
+            <code className="mx-1 rounded bg-muted px-1.5 py-0.5">AGGREGATION_SOURCES_JSON</code>
+            setting. Add verified Greenhouse or Lever boards there and restart the backend.
+          </p>
           <div className="grid gap-4 sm:grid-cols-3">
             <label className="space-y-1.5 text-sm font-medium">
               Provider
@@ -94,6 +123,10 @@ export default function JobAggregationPage() {
                 onChange={(event) => setSource({ ...source, provider: event.target.value as AggregationSource["provider"] })}>
                 <option value="greenhouse">Greenhouse</option>
                 <option value="lever">Lever</option>
+                <option value="ashby">Ashby</option>
+                <option value="smartrecruiters">SmartRecruiters</option>
+                <option value="workable">Workable</option>
+                <option value="recruitee">Recruitee</option>
               </select>
             </label>
             <label className="space-y-1.5 text-sm font-medium">
@@ -111,6 +144,34 @@ export default function JobAggregationPage() {
           <Button type="submit" variant="brand" loading={running}>Start aggregation</Button>
         </form>
 
+        {schedulerStatus?.sources.length ? (
+          <section className="space-y-3">
+            <h2 className="text-lg font-semibold text-foreground">Configured company sources</h2>
+            <div className="grid gap-3 md:grid-cols-2">
+              {schedulerStatus.sources.map((configured) => (
+                <article key={configured.source_id} className="rounded-2xl border border-border bg-card p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-medium text-foreground">{configured.name}</h3>
+                    <span className="text-xs text-muted-foreground">
+                      {configured.is_paused ? "Paused" : configured.enabled ? "Enabled" : "Disabled"}
+                    </span>
+                  </div>
+                  {configured.needs_attention && (
+                    <p role="status" className="mt-2 text-sm text-amber-700 dark:text-amber-300">
+                      Needs attention · {configured.attention_reason ?? "Configuration or source failure"}
+                    </p>
+                  )}
+                  {configured.consecutive_failures > 0 && (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {configured.consecutive_failures} consecutive failure(s)
+                    </p>
+                  )}
+                </article>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
         {error && <p role="alert" className="rounded-xl bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
         <section className="space-y-3">
           <div className="flex items-center justify-between">
@@ -125,14 +186,37 @@ export default function JobAggregationPage() {
                 <p className="font-medium text-foreground">{run.status} · {run.imported_count} listing(s) processed</p>
                 <time className="text-xs text-muted-foreground">{new Date(run.created_at).toLocaleString()}</time>
               </div>
+              <p className="text-xs text-muted-foreground">
+                {run.trigger === "scheduled"
+                  ? `Scheduled · ${run.scheduled_for ?? "daily"}`
+                  : run.trigger === "startup"
+                    ? "Startup run"
+                    : "Manual run"}
+              </p>
               <p className="break-all text-xs text-muted-foreground">Run {run.id}</p>
               {run.error && <p className="text-sm text-destructive">{run.error}</p>}
               {run.source_results.map((result, index) => (
-                <p key={`${result.provider}-${result.board}-${index}`} className="text-sm text-muted-foreground">
-                  {result.provider}/{result.board}: {result.status}
-                  {result.imported !== undefined ? ` (${result.imported} processed)` : ""}
-                  {result.error ? ` — ${result.error}` : ""}
-                </p>
+                <div key={`${result.source_id ?? result.provider}-${result.board}-${index}`} className="space-y-1">
+                  <p className="text-sm text-muted-foreground">
+                    {result.name ?? `${result.provider ?? "Source"}${result.board ? `/${result.board}` : ""}`}:
+                    {" "}{result.status}
+                    {result.adapter_used ? ` · ${result.adapter_used}` : ""}
+                    {result.jobs_found !== undefined
+                      ? ` · found ${result.jobs_found}, new ${result.jobs_new ?? 0}, updated ${result.jobs_updated ?? 0}`
+                      : result.imported !== undefined
+                        ? ` · ${result.imported} processed`
+                        : ""}
+                    {result.duration_ms !== undefined ? ` · ${result.duration_ms} ms` : ""}
+                    {result.blocked_by_robots ? " · blocked by robots.txt" : ""}
+                    {result.needs_attention ? " · needs attention" : ""}
+                    {result.error ? ` — ${result.error}` : ""}
+                  </p>
+                  {result.adapters_failed?.map((attempt, attemptIndex) => (
+                    <p key={`${attempt.adapter}-${attemptIndex}`} className="pl-4 text-xs text-muted-foreground">
+                      {attempt.adapter}: {attempt.status} · {attempt.reason}
+                    </p>
+                  ))}
+                </div>
               ))}
             </article>
           ))}

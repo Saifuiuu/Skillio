@@ -10,11 +10,21 @@ from app.Dtos.aggregation import (
     AggregatedJobOut,
     AggregationRunOut,
     AggregationRunRequest,
+    AggregationSchedulerStatusOut,
     PaginatedAggregatedJobsOut,
 )
-from app.models.aggregation import AggregatedJob, AggregationRun
+from app.models.aggregation import (
+    AggregatedJob,
+    AggregationRun,
+    AggregationSourceRecord,
+)
 from app.models.user import User
-from app.services.job_aggregation.pipeline import run_aggregation
+from app.core.config import settings
+from app.services.job_aggregation.engine import (
+    claim_manual_run,
+    run_manual_aggregation,
+)
+from app.services.job_aggregation.scheduler import next_scheduled_run
 
 router = APIRouter(tags=["job aggregation"])
 require_admin = require_role("admin")
@@ -31,27 +41,13 @@ def start_aggregation(
     db: Session = Depends(get_db),
     _admin: User = Depends(require_admin),
 ):
-    run = AggregationRun(
-        requested_sources=[source.model_dump() for source in data.sources],
-        source_results=[],
-        status="pending",
-    )
-    db.add(run)
-    db.commit()
-    db.refresh(run)
-    background_tasks.add_task(run_aggregation, run.id, data.sources)
-    return run
-
-
-@router.get("/admin/jobs/aggregate/{run_id}", response_model=AggregationRunOut)
-def get_aggregation_run(
-    run_id: uuid.UUID,
-    db: Session = Depends(get_db),
-    _admin: User = Depends(require_admin),
-):
-    run = db.get(AggregationRun, run_id)
+    run = claim_manual_run(db, data.sources)
     if run is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Aggregation run not found")
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "An aggregation is already running or the startup cooldown is active.",
+        )
+    background_tasks.add_task(run_manual_aggregation, run.id, data.sources)
     return run
 
 
@@ -89,6 +85,8 @@ def list_aggregated_jobs(
     )
 
 
+# ---- Static routes PEHLE ----
+
 @router.get("/admin/jobs/aggregate/runs", response_model=list[AggregationRunOut])
 def list_aggregation_runs(
     limit: int = Query(20, ge=1, le=100),
@@ -102,3 +100,48 @@ def list_aggregation_runs(
             .limit(limit)
         ).all()
     )
+
+
+@router.get(
+    "/admin/jobs/aggregate/scheduler",
+    response_model=AggregationSchedulerStatusOut,
+)
+def get_aggregation_scheduler_status(
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    sources = db.scalars(
+        select(AggregationSourceRecord).order_by(AggregationSourceRecord.name)
+    ).all()
+    return AggregationSchedulerStatusOut(
+        scheduler_enabled=settings.AGGREGATION_SCHEDULER_ENABLED,
+        run_on_startup=settings.AGGREGATION_RUN_ON_STARTUP,
+        startup_cooldown_minutes=settings.AGGREGATION_STARTUP_COOLDOWN_MINUTES,
+        next_scheduled_at=next_scheduled_run(),
+        sources=[
+            {
+                "source_id": source.source_key,
+                "name": source.name,
+                "enabled": source.enabled,
+                "needs_attention": source.needs_attention,
+                "attention_reason": source.attention_reason,
+                "consecutive_failures": source.consecutive_failures,
+                "is_paused": source.is_paused,
+            }
+            for source in sources
+        ],
+    )
+
+
+# ---- Dynamic route SAB SE AAKHIR mein ----
+
+@router.get("/admin/jobs/aggregate/{run_id}", response_model=AggregationRunOut)
+def get_aggregation_run(
+    run_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    run = db.get(AggregationRun, run_id)
+    if run is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Aggregation run not found")
+    return run

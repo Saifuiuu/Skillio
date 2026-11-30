@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import DashboardShell, { DashboardSkeleton } from "@/components/DashboardShell";
-import { Button } from "@/components/ui/button";
+import { LinkButton } from "@/components/ui/button";
 import { useAuth } from "@/components/AuthProvider";
 import { listAggregatedJobs, type AggregatedJob } from "@/lib/api";
 
@@ -55,9 +55,15 @@ export default function AggregatedJobsPage() {
                 <p className="line-clamp-4 whitespace-pre-wrap text-sm text-muted-foreground">
                   {job.description || "No description provided."}
                 </p>
-                <Button asChild variant="brand" size="sm">
-                  <Link href={job.apply_url} target="_blank" rel="noopener noreferrer">Apply on source site</Link>
-                </Button>
+                <LinkButton
+                  href={job.apply_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  variant="brand"
+                  size="sm"
+                >
+                  Apply on source site
+                </LinkButton>
               </article>
             ))}
           </div>

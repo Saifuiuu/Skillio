@@ -3,11 +3,25 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from app.core.security import hash_password
 from app.models.application import Application, ApplicationStatus
 from app.models.job import Job, JobCategory, JobSource, JobStatus, JobType, WorkMode
 from app.models.resume import ExtractionStatus, ParseStatus, Resume, ResumeStatus
 from app.models.user import Role, User, UserStatus
+from app.services import match_pipeline
+
+
+@pytest.fixture(autouse=True)
+def isolate_optional_matching_models(monkeypatch):
+    monkeypatch.setattr(
+        match_pipeline,
+        "semantic_similarity_scores",
+        lambda _resume, job_texts: [None] * len(job_texts),
+    )
+    monkeypatch.setattr(match_pipeline, "_classifier_model", None)
+    monkeypatch.setattr(match_pipeline, "_classifier_notice_logged", True)
 
 
 def _login(client, email: str, password: str = "password1"):
@@ -259,6 +273,49 @@ def test_matching_job_success(client, db_session):
     assert data["candidate_experience_years"] == 3.0
     assert data["job_experience_min"] == 2
     assert data["job_experience_max"] == 4
+
+
+def test_ats_compatibility_is_candidate_only_and_uses_owned_parsed_resume(
+    client, db_session
+):
+    employer = _make_user(db_session, email="ats-emp@test.com", role=Role.employer)
+    candidate = _make_user(db_session, email="ats-cand@test.com", role=Role.candidate)
+    other_candidate = _make_user(
+        db_session, email="ats-other@test.com", role=Role.candidate
+    )
+    job = _make_job(db_session, employer_id=employer.id)
+    resume = _make_resume(
+        db_session,
+        candidate_id=candidate.id,
+        parsed_data={
+            "skills": ["python"],
+            "experience": [{"title": "Developer"}],
+            "education": [{"degree": "BS"}],
+        },
+    )
+    other_resume = _make_resume(
+        db_session,
+        candidate_id=other_candidate.id,
+        parsed_data={"skills": ["python"]},
+    )
+
+    client.cookies.clear()
+    assert (
+        client.get(f"/matching/ats?resume_id={resume.id}&job_id={job.id}").status_code
+        == 401
+    )
+    _login(client, candidate.email)
+    response = client.get(
+        f"/matching/ats?resume_id={resume.id}&job_id={job.id}"
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["is_heuristic_estimate"] is True
+    assert 0 <= response.json()["score"] <= 100
+
+    response = client.get(
+        f"/matching/ats?resume_id={other_resume.id}&job_id={job.id}"
+    )
+    assert response.status_code == 404
 
 
 # -----------------------------------------------------------------------------

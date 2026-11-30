@@ -131,6 +131,8 @@ class MatchResult:
     candidate_experience_years: float | None
     job_experience_min: int
     job_experience_max: int
+    semantic_similarity: float | None = None
+    classifier_probability: float | None = None
 
 
 def compute_match(
@@ -138,6 +140,8 @@ def compute_match(
     job: Any,
     w_skill: float | None = None,
     w_exp: float | None = None,
+    semantic_similarity: float | None = None,
+    classifier_probability: float | None = None,
 ) -> MatchResult:
     """Calculate match metrics between a candidate's parsed resume and a job."""
     candidate_skills: list[str] = []
@@ -194,7 +198,24 @@ def compute_match(
         w_e_norm = 0.3
 
     raw_score = 100.0 * (w_s_norm * s_overlap + w_e_norm * exp_fit)
-    final_score = max(0, min(100, round(raw_score)))
+    base_score = max(0.0, min(100.0, raw_score))
+    if semantic_similarity is not None:
+        semantic = max(0.0, min(1.0, float(semantic_similarity)))
+        semantic_weight = max(0.0, min(1.0, settings.MATCH_SEMANTIC_WEIGHT))
+        base_score = (
+            base_score * (1.0 - semantic_weight)
+            + semantic * 100.0 * semantic_weight
+        )
+    if classifier_probability is not None:
+        classifier = max(0.0, min(1.0, float(classifier_probability)))
+        classifier_weight = max(
+            0.0, min(1.0, settings.MATCH_CLASSIFIER_WEIGHT)
+        )
+        base_score = (
+            base_score * (1.0 - classifier_weight)
+            + classifier * 100.0 * classifier_weight
+        )
+    final_score = max(0, min(100, round(base_score)))
 
     return MatchResult(
         score=final_score,
@@ -206,4 +227,14 @@ def compute_match(
         candidate_experience_years=candidate_years,
         job_experience_min=job_min_int,
         job_experience_max=job_max_int,
+        semantic_similarity=(
+            round(max(0.0, min(1.0, semantic_similarity)), 4)
+            if semantic_similarity is not None
+            else None
+        ),
+        classifier_probability=(
+            round(max(0.0, min(1.0, classifier_probability)), 4)
+            if classifier_probability is not None
+            else None
+        ),
     )

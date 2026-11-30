@@ -6,7 +6,13 @@ import { SurfaceCard } from "@/components/ui/SurfaceCard";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LinkButton } from "@/components/ui/button";
 import { useAuth } from "@/components/AuthProvider";
-import { ApiError, getJobMatch, type Match } from "@/lib/api";
+import {
+  ApiError,
+  getATSCompatibility,
+  getJobMatch,
+  type ATSCompatibility,
+  type Match,
+} from "@/lib/api";
 import MatchBadge from "./MatchBadge";
 import MatchInfoNotice from "./MatchInfoNotice";
 import SkillGapPanel from "./SkillGapPanel";
@@ -28,6 +34,8 @@ export default function JobMatchCard({ jobId }: JobMatchCardProps) {
   } = useMatchResume();
 
   const [match, setMatch] = useState<Match | null>(null);
+  const [ats, setAts] = useState<ATSCompatibility | null>(null);
+  const [atsUnavailable, setAtsUnavailable] = useState(false);
   const [loadingMatch, setLoadingMatch] = useState<boolean>(false);
   const [hidden, setHidden] = useState<boolean>(false);
   const [needsAnalysis, setNeedsAnalysis] = useState<boolean>(false);
@@ -39,19 +47,30 @@ export default function JobMatchCard({ jobId }: JobMatchCardProps) {
       await Promise.resolve();
       if (cancelled) return;
 
-      if (!user || user.role !== "candidate" || !selectedResumeId) {
+      const resumeId = selectedResumeId;
+      if (!user || user.role !== "candidate" || !resumeId) {
         setMatch(null);
+        setAts(null);
+        setAtsUnavailable(false);
         return;
       }
 
       setLoadingMatch(true);
       setHidden(false);
       setNeedsAnalysis(false);
+      setAts(null);
+      setAtsUnavailable(false);
 
       try {
-        const data = await getJobMatch(jobId, selectedResumeId!);
+        const data = await getJobMatch(jobId, resumeId);
         if (!cancelled) {
           setMatch(data);
+        }
+        try {
+          const atsResult = await getATSCompatibility(jobId, resumeId);
+          if (!cancelled) setAts(atsResult);
+        } catch {
+          if (!cancelled) setAtsUnavailable(true);
         }
       } catch (err) {
         if (cancelled) return;
@@ -240,6 +259,61 @@ export default function JobMatchCard({ jobId }: JobMatchCardProps) {
         matchedSkills={match.matched_skills}
         missingSkills={match.missing_skills}
       />
+      {ats && (
+        <section
+          className="space-y-2 border-t border-border/60 pt-4"
+          aria-label="ATS compatibility estimate"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <h4 className="text-sm font-semibold text-foreground">
+              ATS-style compatibility
+            </h4>
+            <span className="text-sm font-semibold text-brand">{ats.score}%</span>
+          </div>
+          <div
+            className="h-2 overflow-hidden rounded-full bg-muted"
+            role="progressbar"
+            aria-label="ATS-style compatibility score"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={ats.score}
+          >
+            <div
+              className="h-full rounded-full bg-brand"
+              style={{ width: `${ats.score}%` }}
+            />
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Skills {Math.round(ats.skill_coverage * 100)}% · Keywords{" "}
+            {Math.round(ats.keyword_coverage * 100)}% · Resume sections{" "}
+            {Math.round(ats.structure_score * 100)}%
+          </p>
+          {ats.missing_keywords.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              Consider adding relevant terms that reflect your experience:{" "}
+              {ats.missing_keywords.slice(0, 6).join(", ")}.
+            </p>
+          )}
+          {ats.recommendations.length > 0 && (
+            <ul className="list-inside list-disc space-y-1 text-xs text-muted-foreground">
+              {ats.recommendations.slice(0, 3).map((recommendation) => (
+                <li key={recommendation}>{recommendation}</li>
+              ))}
+            </ul>
+          )}
+          <p className="text-xs text-muted-foreground">
+            This is a heuristic estimate, not a score from a specific employer&apos;s ATS.
+          </p>
+        </section>
+      )}
+      {atsUnavailable && (
+        <p
+          role="status"
+          className="border-t border-border/60 pt-4 text-xs text-muted-foreground"
+        >
+          ATS-style compatibility estimate is currently unavailable.
+        </p>
+      )}
     </SurfaceCard>
   );
 }

@@ -10,6 +10,7 @@ from app.services.llm.base import (
     LLMUnavailableError,
 )
 from app.services.llm.fallback import generate_with_fallback
+from app.services.llm.gemini import GeminiClient
 from app.services.llm.ollama import OllamaClient
 
 logger = logging.getLogger(__name__)
@@ -18,7 +19,7 @@ logger = logging.getLogger(__name__)
 def get_llm_chain() -> list[LLMClient]:
     """Parse settings.LLM_PROVIDER_CHAIN and instantiate available providers in order.
 
-    Unimplemented or missing-credential providers (such as Gemini/Groq) are logged
+    Missing-credential or unimplemented providers (such as Groq) are logged
     with a warning and skipped without crashing.
     """
     raw_chain = settings.LLM_PROVIDER_CHAIN or ""
@@ -40,9 +41,18 @@ def get_llm_chain() -> list[LLMClient]:
                 logger.warning(
                     "LLM provider 'gemini' skipped: missing GEMINI_API_KEY."
                 )
-            else:
+            elif not settings.GEMINI_MODEL:
                 logger.warning(
-                    "LLM provider 'gemini' skipped: client implementation not yet added."
+                    "LLM provider 'gemini' skipped: missing GEMINI_MODEL."
+                )
+            else:
+                chain.append(
+                    GeminiClient(
+                        api_key=settings.GEMINI_API_KEY,
+                        model=settings.GEMINI_MODEL,
+                        embedding_model=settings.GEMINI_EMBEDDING_MODEL,
+                        timeout_seconds=settings.LLM_TIMEOUT_SECONDS,
+                    )
                 )
         elif name == "groq":
             if not settings.GROQ_API_KEY:
@@ -69,6 +79,7 @@ __all__ = [
     "LLMError",
     "LLMOutputError",
     "LLMUnavailableError",
+    "GeminiClient",
     "OllamaClient",
     "generate_with_fallback",
     "get_llm_chain",

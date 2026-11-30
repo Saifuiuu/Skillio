@@ -1,0 +1,622 @@
+from __future__ import annotations
+
+import logging
+import re
+import time
+import uuid
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+import httpx
+from sqlalchemy import or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.Dtos.aggregation import AggregationSourceRequest
+from app.core.config import settings
+from app.core.database import SessionLocal
+from app.models.aggregation import (
+    AggregationLock,
+    AggregationRun,
+    AggregationSourceRecord,
+)
+from app.services.job_aggregation.adapters import (
+    NormalizedJob,
+    RobotsDisallowed,
+    SourceFetchError,
+    SourceFetchResult,
+    SourceSelection,
+)
+from app.services.job_aggregation.catalog import (
+    _adapter_is_resolved,
+    load_source_catalog,
+    source_key_for,
+    sync_source_catalog,
+)
+from app.services.job_aggregation.discovery import detect_ats_at_url
+from app.services.job_aggregation.pipeline import (
+    PAKISTAN_TIME,
+    _persist_source_jobs_with_counts,
+    run_aggregation,
+)
+from app.services.job_aggregation.source_adapters import fetch_configured_adapter
+
+logger = logging.getLogger(__name__)
+_GLOBAL_LOCK_NAME = "job-aggregation"
+_LOCK_LEASE = timedelta(hours=6)
+_IT_EXCLUSION = re.compile(
+    r"\b(sales|marketing|account executive|business development|"
+    r"recruiter|recruitment|human resources|hr generalist|"
+    r"accountant|accounting|legal counsel|public relations)\b",
+    re.IGNORECASE,
+)
+
+
+def _lock_is_available(
+    db: Session, trigger: str, scheduled_for: date | None
+) -> AggregationLock | None:
+    db.execute(
+        pg_insert(AggregationLock)
+        .values(lock_name=_GLOBAL_LOCK_NAME)
+        .on_conflict_do_nothing(index_elements=["lock_name"])
+    )
+    lock = db.scalar(
+        select(AggregationLock)
+        .where(AggregationLock.lock_name == _GLOBAL_LOCK_NAME)
+        .with_for_update()
+    )
+    if lock is None:
+        raise SQLAlchemyError("Could not acquire aggregation lock row")
+
+    now = datetime.now(UTC)
+    if lock.locked_until is not None and lock.locked_until > now:
+        return None
+
+    stale_before = now - _LOCK_LEASE
+    active_runs = db.scalars(
+        select(AggregationRun).where(
+            AggregationRun.status.in_(("pending", "running")),
+            or_(
+                AggregationRun.started_at >= stale_before,
+                (
+                    AggregationRun.started_at.is_(None)
+                    & (AggregationRun.created_at >= stale_before)
+                ),
+            ),
+        )
+    ).all()
+    if active_runs:
+        return None
+
+    stale_runs = db.scalars(
+        select(AggregationRun).where(
+            AggregationRun.status.in_(("pending", "running")),
+            or_(
+                AggregationRun.started_at < stale_before,
+                (
+                    AggregationRun.started_at.is_(None)
+                    & (AggregationRun.created_at < stale_before)
+                ),
+            ),
+        )
+    ).all()
+    for stale_run in stale_runs:
+        stale_run.status = "failed"
+        stale_run.error = "Aggregation run expired without completing."
+        stale_run.completed_at = now
+
+    if trigger == "startup" and lock.last_startup_at is not None:
+        cooldown = timedelta(
+            minutes=max(0, settings.AGGREGATION_STARTUP_COOLDOWN_MINUTES)
+        )
+        if now - lock.last_startup_at < cooldown:
+            return None
+    if trigger == "scheduled" and scheduled_for is not None:
+        existing = db.scalar(
+            select(AggregationRun.id).where(
+                AggregationRun.scheduled_for == scheduled_for
+            )
+        )
+        if existing is not None:
+            return None
+    return lock
+
+
+def _claim_run(
+    db: Session,
+    *,
+    trigger: str,
+    requested_sources: list[dict[str, Any]],
+    scheduled_for: date | None = None,
+) -> AggregationRun | None:
+    lock = _lock_is_available(db, trigger, scheduled_for)
+    if lock is None:
+        db.rollback()
+        return None
+
+    now = datetime.now(UTC)
+    run = AggregationRun(
+        status="pending",
+        trigger=trigger,
+        requested_sources=requested_sources,
+        source_results=[],
+        scheduled_for=scheduled_for if trigger == "scheduled" else None,
+    )
+    lock.locked_until = now + _LOCK_LEASE
+    if trigger == "startup":
+        lock.last_startup_at = now
+    db.add(run)
+    try:
+        db.commit()
+        db.refresh(run)
+    except IntegrityError:
+        db.rollback()
+        return None
+    return run
+
+
+def claim_manual_run(
+    db: Session, sources: list[AggregationSourceRequest]
+) -> AggregationRun | None:
+    return _claim_run(
+        db,
+        trigger="manual",
+        requested_sources=[source.model_dump(mode="json") for source in sources],
+    )
+
+
+def release_aggregation_lock() -> None:
+    with SessionLocal() as db:
+        lock = db.get(AggregationLock, _GLOBAL_LOCK_NAME)
+        if lock is None:
+            return
+        lock.locked_until = None
+        db.commit()
+
+
+def run_manual_aggregation(
+    run_id: uuid.UUID, sources: list[AggregationSourceRequest]
+) -> None:
+    try:
+        run_aggregation(run_id, sources)
+    finally:
+        release_aggregation_lock()
+
+
+def _resolved_adapter(detection: dict[str, Any]) -> dict[str, Any]:
+    result = dict(detection)
+    result.update({"needs_config": False, "auto_discovered": True})
+    return result
+
+
+def _apply_discoveries(
+    source: AggregationSourceRecord,
+    detections: list[dict[str, Any]],
+) -> bool:
+    adapters = [dict(adapter) for adapter in source.adapters]
+    changed = False
+    for detection in detections:
+        adapter_type = detection.get("type")
+        key_field = {
+            "greenhouse": "board",
+            "lever": "board",
+            "ashby": "board",
+            "smartrecruiters": "company",
+            "workable": "account",
+            "recruitee": "company",
+            "jazzhr": "subdomain",
+        }.get(str(adapter_type))
+        value = detection.get(key_field) if key_field else None
+        if not value:
+            continue
+        existing = next(
+            (adapter for adapter in adapters if adapter.get("type") == adapter_type),
+            None,
+        )
+        if existing is None:
+            adapters.insert(0, _resolved_adapter(detection))
+            changed = True
+            continue
+        if existing.get(key_field) is None or existing.get("needs_config"):
+            existing.update(detection)
+            existing["needs_config"] = False
+            existing["auto_discovered"] = True
+            changed = True
+    if changed:
+        source.adapters = adapters
+        source.needs_config = not any(_adapter_is_resolved(adapter) for adapter in adapters)
+        if source.auto_enable_on_resolve and not source.needs_config:
+            source.enabled = True
+        source.needs_attention = False
+        source.attention_reason = None
+    return changed
+
+
+def _try_auto_resolve(
+    db: Session,
+    client: httpx.Client,
+    source: AggregationSourceRecord,
+) -> list[dict[str, Any]]:
+    unresolved = source.needs_config or any(
+        adapter.get("needs_config") or not _adapter_is_resolved(adapter)
+        for adapter in source.adapters
+    )
+    if not unresolved:
+        return []
+
+    career_urls = source.config.get("career_urls") or []
+    if not career_urls:
+        career_urls = [
+            adapter.get("listing_url")
+            for adapter in source.adapters
+            if adapter.get("listing_url")
+        ]
+    if isinstance(career_urls, str):
+        career_urls = [career_urls]
+    discoveries: list[dict[str, Any]] = []
+    failures: list[str] = []
+    for url in career_urls:
+        if not isinstance(url, str):
+            continue
+        try:
+            discoveries.extend(detect_ats_at_url(client, url))
+        except RobotsDisallowed as exc:
+            failures.append(f"blocked_by_robots: {exc}")
+        except (SourceFetchError, httpx.HTTPError) as exc:
+            failures.append(str(exc))
+
+    if discoveries and _apply_discoveries(source, discoveries):
+        db.commit()
+        logger.info(
+            "Aggregation source %s auto-resolved adapters: %s",
+            source.source_key,
+            ", ".join(str(item.get("type")) for item in discoveries),
+        )
+    if failures:
+        source.attention_reason = "; ".join(failures)[:1000]
+        source.needs_attention = True
+        db.commit()
+    return discoveries
+
+
+def _is_it_job(job: NormalizedJob) -> bool:
+    return not _IT_EXCLUSION.search(job.title)
+
+
+def _with_source_identity(
+    jobs: list[NormalizedJob], adapter_type: str, source_key: str
+) -> list[NormalizedJob]:
+    normalized: list[NormalizedJob] = []
+    for job in jobs:
+        normalized.append(
+            job.model_copy(
+                update={
+                    "provider": adapter_type,
+                    "board": source_key,
+                    "external_id": f"{adapter_type}:{job.external_id}",
+                }
+            )
+        )
+    return normalized
+
+
+def _save_discovered_adapter(
+    db: Session, source: AggregationSourceRecord, config: dict[str, Any]
+) -> None:
+    discovered = dict(config)
+    discovered["auto_discovered"] = True
+    adapters = [dict(adapter) for adapter in source.adapters]
+    adapters = [
+        adapter
+        for adapter in adapters
+        if not (
+            adapter.get("type") == "xhr_json"
+            and adapter.get("auto_discovered")
+        )
+    ]
+    adapters.insert(0, discovered)
+    source.adapters = adapters
+    source.needs_config = False
+    if source.auto_enable_on_resolve:
+        source.enabled = True
+    source.needs_attention = False
+    source.attention_reason = None
+    db.commit()
+
+
+def _source_result_failure(
+    source: AggregationSourceRecord,
+    attempts: list[dict[str, Any]],
+    reason: str,
+    duration_ms: int,
+) -> dict[str, Any]:
+    blocked = any(attempt.get("status") == "blocked_by_robots" for attempt in attempts)
+    source.consecutive_failures += 1
+    if source.consecutive_failures >= 3:
+        source.is_paused = True
+    source.needs_attention = True
+    source.attention_reason = reason[:1000]
+    return {
+        "source_id": source.source_key,
+        "name": source.name,
+        "status": "blocked_by_robots" if blocked else "needs_attention",
+        "adapter_used": None,
+        "adapters_failed": attempts,
+        "jobs_found": 0,
+        "jobs_new": 0,
+        "jobs_updated": 0,
+        "duration_ms": duration_ms,
+        "blocked_by_robots": blocked,
+        "needs_attention": True,
+        "is_paused": source.is_paused,
+        "error": reason[:1000],
+    }
+
+
+def _run_source(
+    db: Session,
+    client: httpx.Client,
+    source: AggregationSourceRecord,
+) -> dict[str, Any]:
+    started = time.monotonic()
+    if source.is_paused:
+        return {
+            "source_id": source.source_key,
+            "name": source.name,
+            "status": "paused",
+            "adapter_used": None,
+            "adapters_failed": [],
+            "jobs_found": 0,
+            "jobs_new": 0,
+            "jobs_updated": 0,
+            "duration_ms": 0,
+            "blocked_by_robots": False,
+            "needs_attention": source.needs_attention,
+            "is_paused": True,
+            "error": source.attention_reason,
+        }
+    if not source.enabled and not source.needs_config:
+        return {
+            "source_id": source.source_key,
+            "name": source.name,
+            "status": "disabled",
+            "adapter_used": None,
+            "adapters_failed": [],
+            "jobs_found": 0,
+            "jobs_new": 0,
+            "jobs_updated": 0,
+            "duration_ms": 0,
+            "blocked_by_robots": False,
+            "needs_attention": source.needs_attention,
+            "is_paused": False,
+            "error": None,
+        }
+
+    _try_auto_resolve(db, client, source)
+    attempts: list[dict[str, Any]] = []
+    last_error = "No adapter returned any jobs"
+    source_key = source.source_key
+    source_payload = {"name": source.name, **source.config}
+
+    for adapter_config in source.adapters:
+        adapter_type = str(adapter_config.get("type") or "unknown")
+        adapter_started = time.monotonic()
+        try:
+            fetched = fetch_configured_adapter(
+                client, source_payload, source_key, adapter_config
+            )
+            accepted = [job for job in fetched.jobs if _is_it_job(job)]
+            if not accepted:
+                raise SourceFetchError(
+                    "Adapter returned zero IT-domain jobs; trying the next adapter"
+                )
+            accepted = _with_source_identity(accepted, adapter_type, source_key)
+            persisted = _persist_source_jobs_with_counts(
+                db,
+                SourceSelection(
+                    provider="company_source",
+                    board=source_key,
+                    company_name=source.name,
+                ),
+                SourceFetchResult(
+                    accepted,
+                    fetched.complete_snapshot,
+                    fetched.warnings,
+                    fetched.discovered_config,
+                ),
+            )
+            if fetched.discovered_config:
+                _save_discovered_adapter(db, source, fetched.discovered_config)
+            source.consecutive_failures = 0
+            source.needs_attention = False
+            source.attention_reason = None
+            source.is_paused = False
+            source.needs_config = False
+            if source.auto_enable_on_resolve:
+                source.enabled = True
+            db.commit()
+            duration_ms = int((time.monotonic() - started) * 1000)
+            result = {
+                "source_id": source_key,
+                "name": source.name,
+                "status": "succeeded",
+                "adapter_used": adapter_type,
+                "adapters_failed": attempts,
+                "jobs_found": persisted.found,
+                "jobs_new": persisted.new,
+                "jobs_updated": persisted.updated,
+                "duration_ms": duration_ms,
+                "blocked_by_robots": False,
+                "needs_attention": False,
+                "is_paused": False,
+                "warnings": fetched.warnings,
+                "error": None,
+            }
+            logger.info(
+                "Aggregation source=%s adapter=%s status=succeeded found=%d new=%d updated=%d duration_ms=%d errors=%d",
+                source_key,
+                adapter_type,
+                persisted.found,
+                persisted.new,
+                persisted.updated,
+                duration_ms,
+                len(attempts),
+            )
+            return result
+        except RobotsDisallowed as exc:
+            last_error = str(exc)
+            attempts.append(
+                {
+                    "adapter": adapter_type,
+                    "status": "blocked_by_robots",
+                    "reason": last_error[:500],
+                    "duration_ms": int((time.monotonic() - adapter_started) * 1000),
+                }
+            )
+            db.rollback()
+        except (SourceFetchError, httpx.HTTPError, ValueError, SQLAlchemyError) as exc:
+            last_error = str(exc)
+            attempts.append(
+                {
+                    "adapter": adapter_type,
+                    "status": "failed",
+                    "reason": last_error[:500],
+                    "duration_ms": int((time.monotonic() - adapter_started) * 1000),
+                }
+            )
+            db.rollback()
+
+    duration_ms = int((time.monotonic() - started) * 1000)
+    result = _source_result_failure(source, attempts, last_error, duration_ms)
+    db.commit()
+    logger.warning(
+        "Aggregation source=%s status=%s duration_ms=%d errors=%d reason=%s",
+        source_key,
+        result["status"],
+        duration_ms,
+        len(attempts),
+        last_error,
+    )
+    return result
+
+
+def execute_configured_run(run_id: uuid.UUID, source_keys: list[str]) -> None:
+    total_found = 0
+    results: list[dict[str, Any]] = []
+    try:
+        with SessionLocal() as db:
+            run = db.get(AggregationRun, run_id)
+            if run is None:
+                logger.error("Aggregation run %s does not exist", run_id)
+                return
+            run.status = "running"
+            run.started_at = datetime.now(UTC)
+            db.commit()
+            records = db.scalars(
+                select(AggregationSourceRecord)
+                .where(AggregationSourceRecord.source_key.in_(source_keys))
+                .order_by(AggregationSourceRecord.name)
+            ).all()
+            with httpx.Client(
+                timeout=httpx.Timeout(20.0, connect=5.0),
+                follow_redirects=False,
+                headers={"Accept": "application/json,text/html"},
+            ) as client:
+                for source in records:
+                    try:
+                        result = _run_source(db, client, source)
+                    except (
+                        SourceFetchError,
+                        httpx.HTTPError,
+                        ValueError,
+                        SQLAlchemyError,
+                    ) as exc:
+                        db.rollback()
+                        result = _source_result_failure(
+                            source, [], str(exc), 0
+                        )
+                        db.commit()
+                    results.append(result)
+                    total_found += int(result.get("jobs_found", 0))
+                    run.source_results = list(results)
+                    run.imported_count = total_found
+                    db.commit()
+
+            run.status = (
+                "completed"
+                if any(result.get("status") == "succeeded" for result in results)
+                else "failed"
+            )
+            if run.status == "failed":
+                run.error = "Every enabled source failed or needs attention."
+            run.completed_at = datetime.now(UTC)
+            db.commit()
+            logger.info(
+                "Aggregation run=%s trigger=%s status=%s sources=%d found=%d",
+                run.id,
+                run.trigger,
+                run.status,
+                len(results),
+                total_found,
+            )
+    except SQLAlchemyError:
+        logger.exception("Could not persist aggregation run %s results", run_id)
+        raise
+    finally:
+        release_aggregation_lock()
+
+
+def run_configured_aggregation(trigger: str) -> uuid.UUID | None:
+    scheduled_for = datetime.now(PAKISTAN_TIME).date() if trigger == "scheduled" else None
+    catalog = load_source_catalog()
+    with SessionLocal() as db:
+        lock = _lock_is_available(db, trigger, scheduled_for)
+        if lock is None:
+            db.rollback()
+            logger.info(
+                "Skipped %s aggregation: another run or cooldown is active", trigger
+            )
+            return None
+        records = sync_source_catalog(db, catalog)
+        runnable = [
+            source
+            for source in records
+            if (source.enabled or source.needs_config) and not source.is_paused
+        ]
+        if not runnable:
+            db.commit()
+            logger.info("Skipped %s aggregation: no enabled source records", trigger)
+            return None
+        now = datetime.now(UTC)
+        lock.locked_until = now + _LOCK_LEASE
+        if trigger == "startup":
+            lock.last_startup_at = now
+        run = AggregationRun(
+            status="pending",
+            trigger=trigger,
+            requested_sources=[
+                {
+                    "source_id": source.source_key,
+                    "name": source.name,
+                    "adapters": source.adapters,
+                }
+                for source in runnable
+            ],
+            source_results=[],
+            scheduled_for=scheduled_for,
+        )
+        db.add(run)
+        try:
+            db.commit()
+            db.refresh(run)
+        except IntegrityError:
+            db.rollback()
+            logger.info(
+                "Skipped %s aggregation: database claim already exists", trigger
+            )
+            return None
+        run_id = run.id
+        source_keys = [source.source_key for source in runnable]
+    execute_configured_run(run_id, source_keys)
+    return run_id

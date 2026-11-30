@@ -19,7 +19,9 @@ import {
   WORK_MODES,
 } from "@/lib/jobs";
 import {
+  listAggregatedJobs,
   listJobs,
+  type AggregatedJob,
   type Job,
   type JobCategory,
   type JobType,
@@ -42,9 +44,32 @@ export default function JobsPage() {
   const [salaryMin, setSalaryMin] = useState("");
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<Job[]>([]);
+  const [aggregatedItems, setAggregatedItems] = useState<AggregatedJob[]>([]);
+  const [aggregatedLoading, setAggregatedLoading] = useState(true);
+  const [aggregatedError, setAggregatedError] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadAggregatedJobs() {
+      try {
+        const result = await listAggregatedJobs({ page_size: 5 });
+        if (!cancelled) setAggregatedItems(result.items);
+      } catch {
+        if (!cancelled) setAggregatedError("Could not load external company listings.");
+      } finally {
+        if (!cancelled) setAggregatedLoading(false);
+      }
+    }
+
+    void loadAggregatedJobs();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -234,6 +259,53 @@ export default function JobsPage() {
             }}
           />
         </div>
+
+        <section className="mt-8 space-y-3" aria-labelledby="external-jobs-heading">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h2 id="external-jobs-heading" className="text-xl font-semibold text-foreground">
+                Jobs from company career sites
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                External listings are applied to on the original company site.
+              </p>
+            </div>
+            <Link href="/jobs/aggregated" className="text-sm font-medium text-brand hover:underline">
+              View all external jobs
+            </Link>
+          </div>
+          {aggregatedError && (
+            <p role="alert" className="rounded-2xl border border-destructive/20 bg-destructive/10 p-4 text-sm text-destructive">
+              {aggregatedError}
+            </p>
+          )}
+          {aggregatedLoading ? (
+            <p className="text-sm text-muted-foreground">Loading external listings…</p>
+          ) : aggregatedError ? null : aggregatedItems.length === 0 ? (
+            <p className="rounded-2xl border border-border bg-card p-4 text-sm text-muted-foreground">
+              No external listings are available yet.
+            </p>
+          ) : (
+            <div className="grid gap-3 md:grid-cols-2">
+              {aggregatedItems.map((job) => (
+                <article key={job.id} className="rounded-2xl border border-border bg-card p-4">
+                  <h3 className="font-semibold text-foreground">{job.title}</h3>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {job.company_name} · {job.location}
+                  </p>
+                  <a
+                    href={job.apply_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-3 inline-block text-sm font-medium text-brand hover:underline"
+                  >
+                    Apply on company site
+                  </a>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
 
         <div className="mt-6 space-y-3">
           {loading && items.length === 0 && (

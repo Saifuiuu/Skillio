@@ -7,11 +7,14 @@ from sqlalchemy.orm import Session
 from app.api.deps import require_role
 from app.core.config import settings
 from app.core.database import get_db
+from app.Dtos.ats import ATSCompatibilityOut
 from app.Dtos.matching import JobMatchOut, MatchOut, PaginatedJobMatchesOut
 from app.models.job import Job, JobStatus
 from app.models.resume import ParseStatus, Resume, ResumeStatus
 from app.models.user import User, UserStatus
-from app.services.matching import MatchResult, compute_match
+from app.services.match_pipeline import score_matches
+from app.services.ats import score_ats_compatibility
+from app.services.matching import MatchResult
 
 router = APIRouter(prefix="/matching", tags=["matching"])
 
@@ -60,8 +63,25 @@ def get_job_match(
     if job is None or job.status != JobStatus.active:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Job not found")
 
-    match_result = compute_match(resume.parsed_data, job)
+    match_result = score_matches(
+        resume.parsed_data, resume.extracted_text, [job]
+    )[0]
     return MatchOut.model_validate(match_result)
+
+
+@router.get("/ats", response_model=ATSCompatibilityOut)
+def get_ats_compatibility(
+    resume_id: uuid.UUID = Query(...),
+    job_id: uuid.UUID = Query(...),
+    db: Session = Depends(get_db),
+    candidate: User = Depends(require_active_candidate),
+):
+    resume = _get_active_parsed_resume(db, resume_id, candidate)
+    job = db.get(Job, job_id)
+    if job is None or job.status != JobStatus.active:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Job not found")
+    result = score_ats_compatibility(resume.extracted_text, resume.parsed_data, job)
+    return ATSCompatibilityOut.model_validate(result)
 
 
 @router.get("/recommendations", response_model=PaginatedJobMatchesOut)
@@ -83,9 +103,9 @@ def get_recommendations(
         .limit(settings.MATCH_MAX_JOBS_SCANNED)
     ).all()
 
+    match_results = score_matches(resume.parsed_data, resume.extracted_text, jobs)
     scored: list[tuple[Job, MatchResult]] = []
-    for job in jobs:
-        res = compute_match(resume.parsed_data, job)
+    for job, res in zip(jobs, match_results, strict=True):
         if min_score is not None and res.score < min_score:
             continue
         scored.append((job, res))

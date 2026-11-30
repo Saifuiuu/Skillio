@@ -1,7 +1,7 @@
 """Add profile and job aggregation tables.
 
 Revision ID: aa11bb22cc33
-Revises: f6a7b8c9d0e1
+Revises: b8c9d0e1f2a3
 Create Date: 2026-11-25 19:45:00
 """
 
@@ -13,7 +13,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "aa11bb22cc33"
-down_revision: str | Sequence[str] | None = "f6a7b8c9d0e1"
+down_revision: str | Sequence[str] | None = "b8c9d0e1f2a3"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -99,6 +99,8 @@ def upgrade() -> None:
         sa.Column("board", sa.String(length=100), nullable=False),
         sa.Column("external_id", sa.String(length=200), nullable=False),
         sa.Column("source_url", sa.String(length=1000), nullable=False),
+        sa.Column("missed_runs", sa.Integer(), server_default="0", nullable=False),
+        sa.Column("is_active", sa.Boolean(), server_default=sa.true(), nullable=False),
         sa.Column(
             "last_seen_at",
             sa.DateTime(timezone=True),

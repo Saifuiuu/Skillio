@@ -1,0 +1,112 @@
+{
+  "sources": [
+    {
+      "name": "Devsinc",
+      "enabled": true,
+      "adapters": [
+        {
+          "type": "workable",
+          "account": "devsinc-17"
+        },
+        {
+          "type": "html_list",
+          "listing_url": "https://devsinc.com/career/",
+          "selector": "a[href*=\"apply.workable.com\"]"
+        }
+      ]
+    },
+    {
+      "name": "VentureDive",
+      "enabled": true,
+      "adapters": [
+        {
+          "type": "jazzhr",
+          "subdomain": "venturedive",
+          "listing_url": "https://venturedive.applytojob.com/apply/"
+        }
+      ]
+    },
+    {
+      "name": "Folio3",
+      "enabled": true,
+      "adapters": [
+        {
+          "type": "html_list",
+          "listing_url": "https://www.folio3.com/careers",
+          "url_pattern": "^/careers/[^/?#]+/?$",
+          "sitemap_url": "https://www.folio3.com/sitemap.xml",
+          "sitemap_pattern": "/careers/",
+          "country_from_page": true
+        }
+      ]
+    },
+    {
+      "name": "Arbisoft",
+      "enabled": false,
+      "needs_config": true,
+      "auto_enable_on_resolve": true,
+      "career_urls": [
+        "https://arbisoft.hirestream.io/careers/jobs/"
+      ],
+      "adapters": [
+        {
+          "type": "xhr_json",
+          "endpoint": null,
+          "needs_config": true,
+          "mapping": null
+        },
+        {
+          "type": "playwright",
+          "listing_url": "https://arbisoft.hirestream.io/careers/jobs/",
+          "selectors": null,
+          "needs_config": true
+        }
+      ]
+    },
+    {
+      "name": "10Pearls",
+      "enabled": false,
+      "needs_config": true,
+      "auto_enable_on_resolve": true,
+      "career_urls": [
+        "https://10pearls.com/karachi-job-openings/",
+        "https://10pearls.com/lahore-job-openings/",
+        "https://10pearls.com/islamabad-job-openings/"
+      ],
+      "adapters": [
+        {
+          "type": "greenhouse",
+          "board": null,
+          "needs_config": true
+        },
+        {
+          "type": "playwright",
+          "listing_urls": [
+            "https://10pearls.com/karachi-job-openings/",
+            "https://10pearls.com/lahore-job-openings/",
+            "https://10pearls.com/islamabad-job-openings/"
+          ],
+          "selectors": null,
+          "needs_config": true
+        }
+      ]
+    },
+    {
+      "name": "Contour Software",
+      "enabled": false,
+      "needs_config": true,
+      "auto_enable_on_resolve": true,
+      "career_urls": [
+        "https://contour-software.com/jobs/"
+      ],
+      "adapters": [
+        {
+          "type": "playwright",
+          "listing_url": "https://contour-software.com/jobs/",
+          "selectors": null,
+          "needs_config": true
+        }
+      ]
+    }
+  ]
+}

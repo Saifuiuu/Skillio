@@ -54,7 +54,7 @@ export default function MatchInfoNotice({
           size === "sm" ? "text-xs" : "text-xs sm:text-sm"
         )}
       >
-        Estimated match (baseline)
+        Estimated match
       </span>
       <button
         type="button"
@@ -73,8 +73,10 @@ export default function MatchInfoNotice({
           role="tooltip"
           className="absolute left-0 top-full z-50 mt-1.5 w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-popover p-3 text-xs leading-relaxed text-popover-foreground shadow-lg animate-in fade-in-0 zoom-in-95"
         >
-          Compares the skills and experience in your analyzed CV with the job&apos;s
-          skills list. It is an estimate and does not read the job description.
+          Combines skill overlap and experience fit with semantic job-description
+          similarity when an embedding provider is available. A trained classifier
+          is included only after a labeled model has been evaluated. This score is
+          decision support, not a hiring decision.
         </div>
       )}
     </div>
