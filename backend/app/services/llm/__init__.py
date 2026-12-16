@@ -83,12 +83,12 @@ def get_llm_chain() -> list[LLMClient]:
 
 
 __all__ = [
+    "GeminiClient",
+    "GroqClient",
     "LLMClient",
     "LLMError",
     "LLMOutputError",
     "LLMUnavailableError",
-    "GeminiClient",
-    "GroqClient",
     "OllamaClient",
     "generate_with_fallback",
     "get_llm_chain",

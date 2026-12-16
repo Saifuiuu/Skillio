@@ -49,10 +49,13 @@ def detect_ats_from_html(html: str, base_url: str) -> list[dict[str, Any]]:
                         id_part = parse_qs(parsed.query).get("for", [""])[0]
                     if not id_part:
                         continue
-                    if provider == "workable" and len(path_parts) >= 5:
-                        if path_parts[:4] == ["api", "v1", "widget", "accounts"]:
-                            id_part = path_parts[4]
-                    detection = {"type": provider, "board": id_part}
+                    if (
+                         provider == "workable"
+                        and len(path_parts) >= 5
+                        and path_parts[:4] == ["api", "v1", "widget", "accounts"]
+                    ):
+                        id_part = path_parts[4]
+                        detection = {"type": provider, "board": id_part}
                     if provider == "workable":
                         detection = {"type": provider, "account": id_part}
                     break

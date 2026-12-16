@@ -11,6 +11,9 @@ from bs4 import BeautifulSoup
 from soupsieve import SelectorSyntaxError
 
 from app.services.job_aggregation.adapters import (
+    _MAX_JOBS_PER_SOURCE as MAX_JOBS_PER_SOURCE,
+)
+from app.services.job_aggregation.adapters import (
     NormalizedJob,
     RobotsDisallowed,
     SourceFetchError,
@@ -21,7 +24,6 @@ from app.services.job_aggregation.adapters import (
     _robots_allowed,
     _validated_public_host,
     adapter_for,
-    _MAX_JOBS_PER_SOURCE as MAX_JOBS_PER_SOURCE,
 )
 
 logger = logging.getLogger(__name__)
@@ -68,9 +70,12 @@ def _first_value(item: dict[str, Any], keys: tuple[str, ...]) -> Any:
 
 def _find_job_list(payload: Any, path: str = "") -> tuple[list[dict[str, Any]], str] | None:
     if isinstance(payload, list):
-        if payload and all(isinstance(item, dict) for item in payload):
-            if any(_first_value(item, _TITLE_KEYS) for item in payload):
-                return payload, path
+        if (
+            payload
+            and all(isinstance(item, dict) for item in payload)
+            and any(_first_value(item, _TITLE_KEYS) for item in payload)
+        ):
+            return payload, path
         return None
     if isinstance(payload, dict):
         for key, value in payload.items():
@@ -78,7 +83,6 @@ def _find_job_list(payload: Any, path: str = "") -> tuple[list[dict[str, Any]], 
             if result is not None:
                 return result
     return None
-
 
 def _infer_mapping(items: list[dict[str, Any]], items_path: str) -> dict[str, Any]:
     example = next(

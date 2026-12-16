@@ -1,7 +1,5 @@
 from typing import Any
 
-import pytest
-
 from app.services.llm.base import LLMClient, LLMUnavailableError
 from app.services.llm.fallback import generate_with_fallback
 from app.services.llm.groq import GroqClient

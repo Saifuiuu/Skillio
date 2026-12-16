@@ -27,6 +27,7 @@ from app.services.job_aggregation.scheduler import (
     stop_aggregation_scheduler,
 )
 
+
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
     startup_task: asyncio.Task | None = None

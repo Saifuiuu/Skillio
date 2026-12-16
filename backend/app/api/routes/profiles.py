@@ -13,6 +13,8 @@ from app.models.profiles import CandidateProfile, EmployerProfile
 from app.models.user import User
 from app.utils.name_validator import validate_full_name
 
+require_candidate = require_role("candidate")
+require_employer = require_role("employer")
 router = APIRouter(prefix="/profiles", tags=["profiles"])
 
 
@@ -34,7 +36,7 @@ def _candidate_output(user: User, profile: CandidateProfile | None) -> dict:
 
 @router.get("/candidate", response_model=CandidateProfileOut)
 def get_candidate_profile(
-    candidate: User = Depends(require_role("candidate")),
+    candidate: User = Depends(require_candidate),
     db: Session = Depends(get_db),
 ):
     profile = db.get(CandidateProfile, candidate.id)
@@ -44,7 +46,7 @@ def get_candidate_profile(
 @router.patch("/candidate", response_model=CandidateProfileOut)
 def update_candidate_profile(
     data: CandidateProfileUpdate,
-    candidate: User = Depends(require_role("candidate")),
+    candidate: User = Depends(require_candidate),
     db: Session = Depends(get_db),
 ):
     changes = data.model_dump(exclude_unset=True)
@@ -74,7 +76,7 @@ def update_candidate_profile(
 
 @router.get("/employer", response_model=EmployerProfileOut)
 def get_employer_profile(
-    employer: User = Depends(require_role("employer")),
+    employer: User = Depends(require_employer),
     db: Session = Depends(get_db),
 ):
     profile = db.get(EmployerProfile, employer.id)
@@ -86,7 +88,7 @@ def get_employer_profile(
 @router.patch("/employer", response_model=EmployerProfileOut)
 def update_employer_profile(
     data: EmployerProfileUpdate,
-    employer: User = Depends(require_role("employer")),
+    employer: User = Depends(require_employer),
     db: Session = Depends(get_db),
 ):
     profile = db.get(EmployerProfile, employer.id)

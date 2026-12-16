@@ -12,8 +12,8 @@ from app.Dtos.matching import JobMatchOut, MatchOut, PaginatedJobMatchesOut
 from app.models.job import Job, JobStatus
 from app.models.resume import ParseStatus, Resume, ResumeStatus
 from app.models.user import User, UserStatus
-from app.services.match_pipeline import score_matches
 from app.services.ats import score_ats_compatibility
+from app.services.match_pipeline import score_matches
 from app.services.matching import MatchResult
 
 router = APIRouter(prefix="/matching", tags=["matching"])

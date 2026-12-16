@@ -132,8 +132,7 @@ def _request_with_retry(
             response = client.get(
                 url, params=params, headers={"User-Agent": USER_AGENT}
             )
-            if response.status_code == 429 or response.status_code >= 500:
-                if attempt < 2:
+            if (response.status_code == 429 or response.status_code >= 500) and attempt < 2:
                     retry_after = response.headers.get("Retry-After", "")
                     try:
                         base_delay = min(max(float(retry_after), 0.0), 5.0)

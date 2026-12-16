@@ -1,11 +1,11 @@
 import sys
 import types
+from typing import ClassVar
 
 import httpx
 import pytest
 
-from app.services.job_aggregation import adapters
-from app.services.job_aggregation import source_adapters
+from app.services.job_aggregation import adapters, source_adapters
 from app.services.job_aggregation.adapters import (
     GreenhouseAdapter,
     LeverAdapter,
@@ -64,10 +64,12 @@ def test_greenhouse_adapter_refuses_robots_disallowed_path():
         api_called = True
         return httpx.Response(200, json={"jobs": []})
 
-    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        with pytest.raises(RobotsDisallowed):
-            GreenhouseAdapter().fetch(
-                client,
+    with (
+    httpx.Client(transport=httpx.MockTransport(handler)) as client,
+    pytest.raises(RobotsDisallowed),
+    ):
+     GreenhouseAdapter().fetch(
+        client,
                 SourceSelection("greenhouse", "acme", "Acme"),
             )
 
@@ -133,7 +135,7 @@ def test_playwright_persists_captured_json_when_dom_jobs_are_available(
 
     class FakeResponse:
         url = "https://careers.example.test/api/jobs"
-        headers = {"content-type": "application/json"}
+        headers: ClassVar[dict[str, str]] = {"content-type": "application/json"}
 
         @staticmethod
         def json():
@@ -207,8 +209,7 @@ def test_playwright_persists_captured_json_when_dom_jobs_are_available(
                 )
             )
 
-        @staticmethod
-        def __exit__(exc_type, exc_value, traceback):
+        def __exit__(self, exc_type, exc_value, traceback):
             return False
 
     playwright = types.ModuleType("playwright")

@@ -1,4 +1,3 @@
-from app.models.application import Application, ApplicationStatus
 from app.models.aggregation import (
     AggregatedJob,
     AggregatedJobSource,
@@ -6,6 +5,7 @@ from app.models.aggregation import (
     AggregationRun,
     AggregationSourceRecord,
 )
+from app.models.application import Application, ApplicationStatus
 from app.models.job import (
     Job,
     JobCategory,
@@ -14,18 +14,18 @@ from app.models.job import (
     JobType,
     WorkMode,
 )
-from app.models.resume import ExtractionStatus, ParseStatus, Resume, ResumeStatus
 from app.models.profiles import CandidateProfile, EmployerProfile
+from app.models.resume import ExtractionStatus, ParseStatus, Resume, ResumeStatus
 from app.models.user import Role, User, UserStatus
 
 __all__ = [
-    "Application",
-    "ApplicationStatus",
     "AggregatedJob",
     "AggregatedJobSource",
     "AggregationLock",
     "AggregationRun",
     "AggregationSourceRecord",
+    "Application",
+    "ApplicationStatus",
     "CandidateProfile",
     "EmployerProfile",
     "ExtractionStatus",

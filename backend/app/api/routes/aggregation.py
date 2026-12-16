@@ -5,9 +5,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_role
+from app.core.config import settings
 from app.core.database import get_db
 from app.Dtos.aggregation import (
-    AggregatedJobOut,
     AggregationRunOut,
     AggregationRunRequest,
     AggregationSchedulerStatusOut,
@@ -19,7 +19,6 @@ from app.models.aggregation import (
     AggregationSourceRecord,
 )
 from app.models.user import User
-from app.core.config import settings
 from app.services.job_aggregation.engine import (
     claim_manual_run,
     run_manual_aggregation,

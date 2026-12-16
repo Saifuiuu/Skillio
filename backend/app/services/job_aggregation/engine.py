@@ -13,9 +13,9 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.Dtos.aggregation import AggregationSourceRequest
 from app.core.config import settings
 from app.core.database import SessionLocal
+from app.Dtos.aggregation import AggregationSourceRequest
 from app.models.aggregation import (
     AggregationLock,
     AggregationRun,
@@ -31,7 +31,6 @@ from app.services.job_aggregation.adapters import (
 from app.services.job_aggregation.catalog import (
     _adapter_is_resolved,
     load_source_catalog,
-    source_key_for,
     sync_source_catalog,
 )
 from app.services.job_aggregation.discovery import detect_ats_at_url
