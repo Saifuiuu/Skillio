@@ -6,6 +6,7 @@ import {
   ClipboardList,
   FileText,
   LayoutDashboard,
+  Rss,
   Search,
   ShieldCheck,
   Sparkles,
@@ -35,14 +36,15 @@ export const NAV_BY_ROLE: Record<Role, NavItem[]> = {
       enabled: true,
       icon: ClipboardList,
     },
-    { href: "/profile", label: "Profile", enabled: false, icon: UserCircle2 },
+    { href: "/profile", label: "Profile", enabled: true, icon: UserCircle2 },
+    { href: "/jobs/aggregated", label: "Aggregated jobs", enabled: true, icon: Rss },
   ],
   employer: [
     { href: "/dashboard", label: "Dashboard", enabled: true, icon: LayoutDashboard },
     { href: "/employer/jobs", label: "My Jobs", enabled: true, icon: Briefcase },
     { href: "/jobs", label: "Browse jobs", enabled: true, icon: Search },
     { href: "/candidates", label: "Candidates", enabled: false, icon: Users },
-    { href: "/company", label: "Company", enabled: false, icon: Building2 },
+    { href: "/employer/company", label: "Company", enabled: true, icon: Building2 },
   ],
   interviewer: [
     { href: "/dashboard", label: "Dashboard", enabled: true, icon: LayoutDashboard },
@@ -69,6 +71,7 @@ export const NAV_BY_ROLE: Record<Role, NavItem[]> = {
       enabled: true,
       icon: ShieldCheck,
     },
+    { href: "/admin/job-aggregation", label: "Job aggregation", enabled: true, icon: Rss },
     { href: "/jobs", label: "Jobs", enabled: false, icon: Briefcase },
   ],
 };

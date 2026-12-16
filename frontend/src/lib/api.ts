@@ -95,12 +95,25 @@ export type Match = {
   score: number;
   skill_overlap: number;
   experience_fit: number;
+  semantic_similarity: number | null;
+  classifier_probability: number | null;
   matched_skills: string[];
   missing_skills: string[];
   experience_known: boolean;
   candidate_experience_years: number | null;
   job_experience_min: number;
   job_experience_max: number;
+};
+
+export type ATSCompatibility = {
+  score: number;
+  skill_coverage: number;
+  keyword_coverage: number;
+  structure_score: number;
+  matched_keywords: string[];
+  missing_keywords: string[];
+  recommendations: string[];
+  is_heuristic_estimate: boolean;
 };
 
 export type JobMatch = {
@@ -616,6 +629,15 @@ export function getJobMatch(jobId: string, resumeId: string): Promise<Match> {
   return authed<Match>(`/matching/jobs/${jobId}${query}`);
 }
 
+export function getATSCompatibility(
+  jobId: string,
+  resumeId: string
+): Promise<ATSCompatibility> {
+  return authed<ATSCompatibility>(
+    `/matching/ats${toQuery({ job_id: jobId, resume_id: resumeId })}`
+  );
+}
+
 export function getRecommendations(params: {
   resume_id: string;
   page?: number;
@@ -624,4 +646,181 @@ export function getRecommendations(params: {
 }): Promise<PaginatedJobMatches> {
   const query = toQuery(params as Record<string, string | number | undefined | null>);
   return authed<PaginatedJobMatches>(`/matching/recommendations${query}`);
+}
+
+export type CandidateProfile = {
+  user_id: string;
+  full_name: string | null;
+  email: string;
+  headline: string | null;
+  phone: string | null;
+  location: string | null;
+  summary: string | null;
+  skills: string[];
+  linkedin_url: string | null;
+  github_url: string | null;
+  portfolio_url: string | null;
+};
+
+export type CandidateProfileUpdate = Omit<
+  CandidateProfile,
+  "user_id" | "email"
+>;
+
+export type EmployerProfile = {
+  user_id: string;
+  company_name: string | null;
+  website: string | null;
+  industry: string | null;
+  company_size: string | null;
+  location: string | null;
+  description: string | null;
+  linkedin_url: string | null;
+};
+
+export type EmployerProfileUpdate = Omit<EmployerProfile, "user_id">;
+
+export function getCandidateProfile() {
+  return authed<CandidateProfile>("/profiles/candidate");
+}
+
+export function updateCandidateProfile(payload: CandidateProfileUpdate) {
+  return authed<CandidateProfile>("/profiles/candidate", {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getEmployerProfile() {
+  return authed<EmployerProfile>("/profiles/employer");
+}
+
+export function updateEmployerProfile(payload: EmployerProfileUpdate) {
+  return authed<EmployerProfile>("/profiles/employer", {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export type AggregationSource = {
+  provider:
+    | "greenhouse"
+    | "lever"
+    | "ashby"
+    | "smartrecruiters"
+    | "workable"
+    | "recruitee";
+  board: string;
+  company_name: string;
+};
+
+export type AggregationSourceResult = {
+  source_id?: string;
+  name?: string;
+  provider?: string;
+  board?: string;
+  status:
+    | "succeeded"
+    | "failed"
+    | "blocked_by_robots"
+    | "needs_attention"
+    | "paused"
+    | "disabled";
+  adapter_used?: string | null;
+  adapters_failed?: {
+    adapter: string;
+    status: string;
+    reason: string;
+    duration_ms?: number;
+  }[];
+  jobs_found?: number;
+  jobs_new?: number;
+  jobs_updated?: number;
+  duration_ms?: number;
+  blocked_by_robots?: boolean;
+  needs_attention?: boolean;
+  is_paused?: boolean;
+  fetched?: number;
+  imported?: number;
+  warnings?: string[];
+  error?: string | null;
+};
+
+export type AggregationRun = {
+  id: string;
+  status: "pending" | "running" | "completed" | "failed";
+  trigger: "startup" | "scheduled" | "manual";
+  requested_sources: Record<string, unknown>[];
+  source_results: AggregationSourceResult[];
+  imported_count: number;
+  error: string | null;
+  scheduled_for: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+};
+
+export type AggregationSourceStatus = {
+  source_id: string;
+  name: string;
+  enabled: boolean;
+  needs_attention: boolean;
+  attention_reason: string | null;
+  consecutive_failures: number;
+  is_paused: boolean;
+};
+
+export type AggregationSchedulerStatus = {
+  scheduler_enabled: boolean;
+  run_on_startup: boolean;
+  startup_cooldown_minutes: number;
+  next_scheduled_at: string | null;
+  sources: AggregationSourceStatus[];
+};
+
+export type AggregatedJob = {
+  id: string;
+  title: string;
+  company_name: string;
+  description: string;
+  location: string;
+  apply_url: string;
+  last_seen_at: string;
+};
+
+export type PaginatedAggregatedJobs = {
+  items: AggregatedJob[];
+  total: number;
+  page: number;
+  page_size: number;
+};
+
+export function startJobAggregation(sources: AggregationSource[]) {
+  return authed<AggregationRun>("/admin/jobs/aggregate", {
+    method: "POST",
+    body: JSON.stringify({ sources }),
+  });
+}
+
+export function getJobAggregationRun(runId: string) {
+  return authed<AggregationRun>(`/admin/jobs/aggregate/${runId}`);
+}
+
+export function listJobAggregationRuns(limit = 20) {
+  return authed<AggregationRun[]>(`/admin/jobs/aggregate/runs${toQuery({ limit })}`);
+}
+
+export function getAggregationSchedulerStatus() {
+  return authed<AggregationSchedulerStatus>("/admin/jobs/aggregate/scheduler");
+}
+
+export function listAggregatedJobs(params: {
+  q?: string;
+  location?: string;
+  page?: number;
+  page_size?: number;
+} = {}) {
+  return request<PaginatedAggregatedJobs>(
+    `/aggregated-jobs${toQuery(params as Record<string, string | number | undefined | null>)}`
+  );
 }

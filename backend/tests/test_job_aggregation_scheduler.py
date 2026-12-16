@@ -1,0 +1,349 @@
+import asyncio
+import json
+import sys
+import types
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import httpx
+import pytest
+
+from app import main
+from app.core.config import settings
+from app.models.aggregation import AggregationLock, AggregationRun
+from app.services.job_aggregation import catalog, engine, scheduler
+
+
+def _write_catalog(tmp_path, sources):
+    path = tmp_path / "job_sources.json"
+    path.write_text(json.dumps({"sources": sources}), encoding="utf-8")
+    return path
+
+
+def test_source_catalog_accepts_30_unique_sources_and_caps_at_30(tmp_path):
+    sources = [
+        {
+            "name": f"Company {index}",
+            "enabled": True,
+            "adapters": [{"type": "greenhouse", "board": f"company-{index}"}],
+        }
+        for index in range(30)
+    ]
+
+    assert len(catalog.load_source_catalog(_write_catalog(tmp_path, sources))) == 30
+    with pytest.raises(ValueError, match="invalid source configuration"):
+        catalog.load_source_catalog(_write_catalog(tmp_path, sources + [sources[0]]))
+
+
+def test_source_catalog_rejects_unknown_adapter(tmp_path):
+    source = {
+        "name": "Example",
+        "enabled": True,
+        "adapters": [{"type": "unknown"}],
+    }
+
+    with pytest.raises(ValueError, match="invalid source configuration"):
+        catalog.load_source_catalog(_write_catalog(tmp_path, [source]))
+
+
+def test_source_catalog_rejects_duplicate_source_keys(tmp_path):
+    source = {
+        "name": "Example",
+        "enabled": True,
+        "adapters": [{"type": "greenhouse", "board": "example"}],
+    }
+
+    with pytest.raises(ValueError, match="unique"):
+        catalog.load_source_catalog(_write_catalog(tmp_path, [source, source]))
+
+
+def test_startup_creates_one_background_aggregation_task(monkeypatch):
+    class FinishedTask:
+        @staticmethod
+        def done():
+            return True
+
+    scheduled_coroutines = []
+    threaded_calls = []
+
+    def capture_task(coroutine):
+        scheduled_coroutines.append(coroutine)
+        coroutine.close()
+        return FinishedTask()
+
+    async def deferred_thread_call():
+        return None
+
+    def capture_thread_call(function, *args):
+        threaded_calls.append((function, args))
+        return deferred_thread_call()
+
+    monkeypatch.setattr(settings, "TEST_DATABASE_URL", "")
+    monkeypatch.setattr(settings, "AGGREGATION_RUN_ON_STARTUP", True)
+    monkeypatch.setattr(settings, "AGGREGATION_SCHEDULER_ENABLED", False)
+    monkeypatch.setattr(main.asyncio, "to_thread", capture_thread_call)
+    monkeypatch.setattr(main.asyncio, "create_task", capture_task)
+    monkeypatch.setattr(main, "stop_aggregation_scheduler", lambda: None)
+
+    async def start_and_stop():
+        async with main.lifespan(main.app):
+            assert len(scheduled_coroutines) == 1
+
+    asyncio.run(start_and_stop())
+
+    assert len(scheduled_coroutines) == 1
+    assert threaded_calls == [(scheduler.run_startup_aggregation, ())]
+
+
+def test_database_claim_rejects_overlapping_runs(db_session):
+    first = engine._claim_run(
+        db_session, trigger="startup", requested_sources=[]
+    )
+    second = engine._claim_run(
+        db_session, trigger="scheduled", requested_sources=[]
+    )
+
+    assert first is not None
+    assert second is None
+
+
+def test_startup_cooldown_rejects_a_second_startup_claim(db_session):
+    first = engine._claim_run(
+        db_session, trigger="startup", requested_sources=[]
+    )
+    assert first is not None
+
+    first.status = "completed"
+    lock = db_session.get(AggregationLock, "job-aggregation")
+    assert lock is not None
+    lock.locked_until = None
+    db_session.commit()
+
+    second = engine._claim_run(
+        db_session, trigger="startup", requested_sources=[]
+    )
+
+    assert second is None
+
+
+def test_scheduled_claim_is_unique_per_slot_not_per_day(db_session):
+    first_slot = datetime(2026, 12, 10, 1, tzinfo=ZoneInfo("Asia/Karachi"))
+    first = engine._claim_run(
+        db_session,
+        trigger="scheduled",
+        requested_sources=[],
+        scheduled_for=first_slot,
+    )
+    assert first is not None
+
+    first.status = "completed"
+    lock = db_session.get(AggregationLock, "job-aggregation")
+    assert lock is not None
+    lock.locked_until = None
+    db_session.commit()
+
+    duplicate = engine._claim_run(
+        db_session,
+        trigger="scheduled",
+        requested_sources=[],
+        scheduled_for=first_slot,
+    )
+    assert duplicate is None
+
+    next_slot = engine._claim_run(
+        db_session,
+        trigger="scheduled",
+        requested_sources=[],
+        scheduled_for=datetime(2026, 12, 10, 7, tzinfo=ZoneInfo("Asia/Karachi")),
+    )
+    assert next_slot is not None
+
+
+def test_adapter_fallback_chain_keeps_required_order():
+    adapters = [
+        {"type": "playwright"},
+        {"type": "html_list"},
+        {"type": "greenhouse"},
+        {"type": "xhr_json"},
+        {"type": "jsonld"},
+        {"type": "jazzhr"},
+    ]
+
+    ordered = engine._ordered_adapter_chain(adapters)
+
+    assert [adapter["type"] for adapter in ordered] == [
+        "greenhouse",
+        "jazzhr",
+        "jsonld",
+        "html_list",
+        "xhr_json",
+        "playwright",
+    ]
+
+
+def test_scheduler_registers_all_daily_slots(monkeypatch):
+    class FakeCronTrigger:
+        def __init__(self, *, hour, minute, timezone):
+            self.hour = hour
+            self.minute = minute
+            self.timezone = timezone
+
+    class FakeScheduler:
+        def __init__(self, *, timezone):
+            self.timezone = timezone
+            self.jobs = []
+            self.running = False
+
+        def add_job(self, function, trigger, **kwargs):
+            self.jobs.append((function, trigger, kwargs))
+
+        def start(self):
+            self.running = True
+
+    apscheduler = types.ModuleType("apscheduler")
+    apscheduler.__path__ = []
+    schedulers = types.ModuleType("apscheduler.schedulers")
+    schedulers.__path__ = []
+    asyncio_scheduler = types.ModuleType("apscheduler.schedulers.asyncio")
+    triggers = types.ModuleType("apscheduler.triggers")
+    triggers.__path__ = []
+    cron = types.ModuleType("apscheduler.triggers.cron")
+    asyncio_scheduler.AsyncIOScheduler = FakeScheduler
+    cron.CronTrigger = FakeCronTrigger
+    monkeypatch.setitem(sys.modules, "apscheduler", apscheduler)
+    monkeypatch.setitem(sys.modules, "apscheduler.schedulers", schedulers)
+    monkeypatch.setitem(
+        sys.modules, "apscheduler.schedulers.asyncio", asyncio_scheduler
+    )
+    monkeypatch.setitem(sys.modules, "apscheduler.triggers", triggers)
+    monkeypatch.setitem(sys.modules, "apscheduler.triggers.cron", cron)
+    monkeypatch.setattr(scheduler, "_scheduler", None)
+
+    assert scheduler.start_aggregation_scheduler() is True
+    assert [job[1].hour for job in scheduler._scheduler.jobs] == [1, 7, 13, 21]
+    assert all(
+        job[2]["max_instances"] == 1
+        and job[2]["coalesce"] is True
+        and job[2]["misfire_grace_time"] > 0
+        for job in scheduler._scheduler.jobs
+    )
+
+
+def test_scheduled_trigger_uses_karachi_slot(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        scheduler,
+        "run_configured_aggregation",
+        lambda trigger, scheduled_for: calls.append((trigger, scheduled_for)),
+    )
+
+    scheduler.run_scheduled_aggregation(13)
+
+    assert calls[0][0] == "scheduled"
+    assert calls[0][1].hour == 13
+    assert calls[0][1].minute == 0
+    assert str(calls[0][1].tzinfo) == "Asia/Karachi"
+
+
+def test_auto_detection_persists_resolved_ats_identifier(db_session, monkeypatch):
+    from app.models.aggregation import AggregationSourceRecord
+
+    source = AggregationSourceRecord(
+        source_key="example",
+        name="Example",
+        enabled=False,
+        needs_config=True,
+        auto_enable_on_resolve=True,
+        adapters=[
+            {"type": "greenhouse", "board": None, "needs_config": True},
+            {"type": "playwright", "listing_url": "https://example.test/jobs/"},
+        ],
+        config={"career_urls": ["https://example.test/jobs/"]},
+    )
+    db_session.add(source)
+    db_session.commit()
+    source_id = source.id
+    monkeypatch.setattr(
+        engine,
+        "detect_ats_at_url",
+        lambda client, url: [{"type": "greenhouse", "board": "example-board"}],
+    )
+
+    with httpx.Client() as client:
+        discoveries, diagnostics = engine._try_auto_resolve(
+            db_session, client, source
+        )
+
+    db_session.expire_all()
+    persisted = db_session.get(AggregationSourceRecord, source_id)
+    assert discoveries == [{"type": "greenhouse", "board": "example-board"}]
+    assert diagnostics == []
+    assert persisted is not None
+    assert persisted.adapters[0]["board"] == "example-board"
+    assert persisted.enabled is True
+    assert persisted.needs_config is False
+
+
+def test_blocked_source_does_not_prevent_later_source_from_running(
+    db_session, monkeypatch
+):
+    from app.models.aggregation import AggregationSourceRecord
+    from app.services.job_aggregation.adapters import (
+        NormalizedJob,
+        RobotsDisallowed,
+        SourceFetchResult,
+    )
+
+    blocked = AggregationSourceRecord(
+        source_key="blocked",
+        name="Blocked",
+        enabled=True,
+        adapters=[{"type": "html_list", "listing_url": "https://blocked.test/jobs/"}],
+        config={},
+    )
+    available = AggregationSourceRecord(
+        source_key="available",
+        name="Available",
+        enabled=True,
+        adapters=[{"type": "html_list", "listing_url": "https://available.test/jobs/"}],
+        config={},
+    )
+    run = AggregationRun(
+        status="pending",
+        trigger="startup",
+        requested_sources=[],
+        source_results=[],
+    )
+    db_session.add_all([blocked, available, run])
+    db_session.commit()
+
+    def fetch(client, source, source_key, adapter):
+        if source_key == "blocked":
+            raise RobotsDisallowed("robots.txt disallows this path")
+        return SourceFetchResult(
+            jobs=[
+                NormalizedJob(
+                    provider="html_list",
+                    board=source_key,
+                    external_id="job-1",
+                    title="Software Engineer",
+                    company_name=source["name"],
+                    description="Build software",
+                    location="Remote",
+                    apply_url="https://available.test/jobs/job-1",
+                )
+            ],
+            complete_snapshot=True,
+        )
+
+    monkeypatch.setattr(engine, "fetch_configured_adapter", fetch)
+    monkeypatch.setattr(engine, "release_aggregation_lock", lambda: None)
+
+    engine.execute_configured_run(run.id, ["blocked", "available"])
+
+    db_session.refresh(run)
+    results = {result["source_id"]: result for result in run.source_results}
+    assert results["blocked"]["status"] == "blocked_by_robots"
+    assert results["blocked"]["blocked_by_robots"] is True
+    assert results["available"]["status"] == "succeeded"
+    assert results["available"]["jobs_found"] == 1

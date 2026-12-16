@@ -10,6 +10,8 @@ class MatchOut(BaseModel):
     score: int
     skill_overlap: float
     experience_fit: float
+    semantic_similarity: float | None = None
+    classifier_probability: float | None = None
     matched_skills: list[str]
     missing_skills: list[str]
     experience_known: bool

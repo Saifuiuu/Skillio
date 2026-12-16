@@ -20,7 +20,7 @@ from app.models.application import Application, ApplicationStatus
 from app.models.job import Job, JobCategory, JobSource, JobStatus, JobType, WorkMode
 from app.models.resume import ParseStatus, Resume
 from app.models.user import User, UserStatus
-from app.services.matching import compute_match
+from app.services.match_pipeline import score_matches
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -142,7 +142,9 @@ def list_job_applications(
         ] = []
         for app, cand, resume in rows:
             if resume.parse_status == ParseStatus.ok and resume.parsed_data:
-                m = compute_match(resume.parsed_data, job)
+                m = score_matches(
+                    resume.parsed_data, resume.extracted_text, [job]
+                )[0]
                 m_score = m.score
                 m_missing = m.missing_skills
             else:
@@ -185,7 +187,9 @@ def list_job_applications(
         items = []
         for app, cand, resume in rows:
             if resume.parse_status == ParseStatus.ok and resume.parsed_data:
-                m = compute_match(resume.parsed_data, job)
+                m = score_matches(
+                    resume.parsed_data, resume.extracted_text, [job]
+                )[0]
                 m_score = m.score
                 m_missing = m.missing_skills
             else:

@@ -69,9 +69,11 @@ class Settings(BaseSettings):
     LLM_MAX_INPUT_CHARS: int = 12000
     PARSE_RATE_LIMIT: str = "5/hour"
 
-    # Future fallback providers (optional placeholders)
+    # Optional hosted providers.
     GEMINI_API_KEY: str | None = None
     GEMINI_MODEL: str | None = None
+    GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-2"
+    OLLAMA_EMBEDDING_MODEL: str = "nomic-embed-text"
     GROQ_API_KEY: str | None = None
     GROQ_MODEL: str | None = None
 
@@ -80,6 +82,14 @@ class Settings(BaseSettings):
     MATCH_WEIGHT_EXPERIENCE: float = 0.3
     MATCH_MAX_JOBS_SCANNED: int = 500
     MATCH_NEUTRAL_EXPERIENCE: float = 0.5
+    MATCH_SEMANTIC_WEIGHT: float = 0.25
+    MATCH_CLASSIFIER_WEIGHT: float = 0.5
+    MATCH_EMBEDDING_TIMEOUT_SECONDS: int = 15
+    MATCH_CLASSIFIER_MODEL_PATH: str = "models/matching_classifier.json"
+
+    AGGREGATION_RUN_ON_STARTUP: bool = True
+    AGGREGATION_SCHEDULER_ENABLED: bool = True
+    AGGREGATION_STARTUP_COOLDOWN_MINUTES: int = 10
 
     model_config = SettingsConfigDict(
         env_file=str(_ENV_FILE),
