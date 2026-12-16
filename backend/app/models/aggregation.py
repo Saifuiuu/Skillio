@@ -1,5 +1,6 @@
 import uuid
-from datetime import date, datetime
+from datetime import datetime
+from datetime import date
 
 from sqlalchemy import (
     Boolean,
@@ -103,7 +104,9 @@ class AggregationRun(Base):
         Integer, nullable=False, default=0, server_default="0"
     )
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
-    scheduled_for: Mapped[date | None] = mapped_column(nullable=True)
+    scheduled_for: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     started_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

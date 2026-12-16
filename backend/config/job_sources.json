@@ -69,9 +69,7 @@
       "needs_config": true,
       "auto_enable_on_resolve": true,
       "career_urls": [
-        "https://10pearls.com/karachi-job-openings/",
-        "https://10pearls.com/lahore-job-openings/",
-        "https://10pearls.com/islamabad-job-openings/"
+        "https://10pearls.com/karachi-job-openings/"
       ],
       "adapters": [
         {
@@ -81,11 +79,7 @@
         },
         {
           "type": "playwright",
-          "listing_urls": [
-            "https://10pearls.com/karachi-job-openings/",
-            "https://10pearls.com/lahore-job-openings/",
-            "https://10pearls.com/islamabad-job-openings/"
-          ],
+          "listing_url": "https://10pearls.com/karachi-job-openings/",
           "selectors": null,
           "needs_config": true
         }

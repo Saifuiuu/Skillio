@@ -13,11 +13,24 @@ PAKISTAN_TIME = ZoneInfo("Asia/Karachi")
 _scheduler = None
 
 
-def run_scheduled_aggregation() -> None:
+def run_startup_aggregation() -> None:
     try:
-        run_configured_aggregation("scheduled")
+        run_configured_aggregation("startup")
     except (SQLAlchemyError, ValueError):
-        logger.exception("Scheduled job aggregation could not be completed")
+        logger.exception("Startup job aggregation could not be completed")
+
+
+def run_scheduled_aggregation(hour: int) -> None:
+    scheduled_for = datetime.now(PAKISTAN_TIME).replace(
+        hour=hour, minute=0, second=0, microsecond=0
+    )
+    try:
+        run_configured_aggregation("scheduled", scheduled_for)
+    except (SQLAlchemyError, ValueError):
+        logger.exception(
+            "Scheduled job aggregation for %02d:00 PKT could not be completed",
+            hour,
+        )
 
 
 def start_aggregation_scheduler() -> bool:
@@ -26,26 +39,28 @@ def start_aggregation_scheduler() -> bool:
         from apscheduler.schedulers.asyncio import AsyncIOScheduler
         from apscheduler.triggers.cron import CronTrigger
     except ImportError:
-        logger.exception(
-            "APScheduler is unavailable; the 21:00 PKT aggregation job was not started"
-        )
+        logger.exception("APScheduler is unavailable; scheduled aggregation was not started")
         return False
 
     if _scheduler is not None and _scheduler.running:
         return True
 
     _scheduler = AsyncIOScheduler(timezone=PAKISTAN_TIME)
-    _scheduler.add_job(
-        run_scheduled_aggregation,
-        CronTrigger(hour=21, minute=0, timezone=PAKISTAN_TIME),
-        id="daily-company-job-aggregation",
-        max_instances=1,
-        coalesce=True,
-        misfire_grace_time=3600,
-        replace_existing=True,
-    )
+    for hour in (1, 7, 13, 21):
+        _scheduler.add_job(
+            run_scheduled_aggregation,
+            CronTrigger(hour=hour, minute=0, timezone=PAKISTAN_TIME),
+            args=[hour],
+            id=f"company-job-aggregation-{hour:02d}",
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=3600,
+            replace_existing=True,
+        )
     _scheduler.start()
-    logger.info("Daily job aggregation scheduled for 21:00 Asia/Karachi")
+    logger.info(
+        "Job aggregation scheduled for 01:00, 07:00, 13:00 and 21:00 Asia/Karachi"
+    )
     return True
 
 
@@ -57,5 +72,9 @@ def stop_aggregation_scheduler() -> None:
 def next_scheduled_run() -> datetime | None:
     if _scheduler is None or not _scheduler.running:
         return None
-    job = _scheduler.get_job("daily-company-job-aggregation")
-    return job.next_run_time if job is not None else None
+    next_runs = [
+        job.next_run_time
+        for job in _scheduler.get_jobs()
+        if job.next_run_time is not None
+    ]
+    return min(next_runs) if next_runs else None

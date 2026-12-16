@@ -308,9 +308,9 @@ def test_fallback_chain_all_fail(client, db_session, monkeypatch):
     assert updated.parse_error == "CV parsing failed. Please try again later."
 
 
-def test_chain_config_skips_unimplemented_and_empty_chain_raises(monkeypatch):
-    """Unimplemented/missing-key providers are skipped; completely empty chain raises clear error."""
-    # 1. Unimplemented / missing key skipped
+def test_chain_config_skips_missing_keys_and_empty_chain_raises(monkeypatch):
+    """Providers without credentials are skipped; an empty chain raises clearly."""
+    # 1. Missing-key providers are skipped.
     monkeypatch.setattr(settings, "LLM_PROVIDER_CHAIN", "gemini,groq")
     monkeypatch.setattr(settings, "GEMINI_API_KEY", None)
     monkeypatch.setattr(settings, "GROQ_API_KEY", None)
@@ -318,13 +318,25 @@ def test_chain_config_skips_unimplemented_and_empty_chain_raises(monkeypatch):
     with pytest.raises(LLMUnavailableError, match="No valid LLM providers available"):
         get_llm_chain()
 
-    # 2. Mixed: ollama + unimplemented
+    # 2. Mixed: ollama + missing-key providers
     monkeypatch.setattr(settings, "LLM_PROVIDER_CHAIN", "ollama,gemini,nonexistent")
     chain = get_llm_chain()
     assert len(chain) == 1
     assert chain[0].name.startswith("ollama:")
 
-    # 3. Empty string
+    # 3. Configured Gemini and Groq are included in chain order.
+    monkeypatch.setattr(settings, "LLM_PROVIDER_CHAIN", "gemini,groq")
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "gemini-test-key")
+    monkeypatch.setattr(settings, "GEMINI_MODEL", "gemini-test-model")
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "groq-test-key")
+    monkeypatch.setattr(settings, "GROQ_MODEL", "openai/gpt-oss-20b")
+    chain = get_llm_chain()
+    assert [provider.name for provider in chain] == [
+        "gemini:gemini-test-model",
+        "groq:openai/gpt-oss-20b",
+    ]
+
+    # 4. Empty string
     monkeypatch.setattr(settings, "LLM_PROVIDER_CHAIN", "   ")
     with pytest.raises(LLMUnavailableError):
         get_llm_chain()

@@ -1,7 +1,11 @@
+import sys
+import types
+
 import httpx
 import pytest
 
 from app.services.job_aggregation import adapters
+from app.services.job_aggregation import source_adapters
 from app.services.job_aggregation.adapters import (
     GreenhouseAdapter,
     LeverAdapter,
@@ -119,3 +123,131 @@ def test_greenhouse_adapter_retries_transient_server_errors(monkeypatch):
 
     assert fetched.jobs == []
     assert api_calls == 2
+
+
+def test_playwright_persists_captured_json_when_dom_jobs_are_available(
+    monkeypatch,
+):
+    class FakePlaywrightError(Exception):
+        pass
+
+    class FakeResponse:
+        url = "https://careers.example.test/api/jobs"
+        headers = {"content-type": "application/json"}
+
+        @staticmethod
+        def json():
+            return [
+                {
+                    "id": "api-job-1",
+                    "title": "API Backend Engineer",
+                    "location": "Remote",
+                    "url": "/apply/api-job-1",
+                }
+            ]
+
+    class FakeField:
+        def __init__(self, value):
+            self.value = value
+
+        def inner_text(self):
+            return self.value
+
+        def get_attribute(self, name):
+            return self.value if name == "href" else None
+
+    class FakeCard:
+        def locator(self, selector):
+            values = {
+                "h2": "DOM Backend Engineer",
+                "a": "/apply/dom-job-1",
+                "p": "Karachi",
+            }
+            return FakeField(values[selector])
+
+    class FakePage:
+        def on(self, event, callback):
+            self.response_callback = callback
+
+        def goto(self, url, *, wait_until, timeout):
+            self.response_callback(FakeResponse())
+
+        @staticmethod
+        def locator(selector):
+            assert selector == "article"
+            return types.SimpleNamespace(all=lambda: [FakeCard()])
+
+    class FakeContext:
+        @staticmethod
+        def route(pattern, handler):
+            pass
+
+        @staticmethod
+        def new_page():
+            return FakePage()
+
+        @staticmethod
+        def close():
+            pass
+
+    class FakeBrowser:
+        @staticmethod
+        def new_context():
+            return FakeContext()
+
+        @staticmethod
+        def close():
+            pass
+
+    class FakePlaywrightManager:
+        def __enter__(self):
+            return types.SimpleNamespace(
+                chromium=types.SimpleNamespace(
+                    launch=lambda headless: FakeBrowser()
+                )
+            )
+
+        @staticmethod
+        def __exit__(exc_type, exc_value, traceback):
+            return False
+
+    playwright = types.ModuleType("playwright")
+    playwright.__path__ = []
+    sync_api = types.ModuleType("playwright.sync_api")
+    sync_api.Error = FakePlaywrightError
+    sync_api.sync_playwright = FakePlaywrightManager
+    monkeypatch.setitem(sys.modules, "playwright", playwright)
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", sync_api)
+    monkeypatch.setattr(source_adapters, "_robots_allowed", lambda client, url: True)
+
+    with httpx.Client() as client:
+        fetched = source_adapters._fetch_playwright(
+            client=client,
+            source={"name": "Example"},
+            source_key="example",
+            config={
+                "listing_url": "https://careers.example.test/jobs",
+                "selectors": {
+                    "job": "article",
+                    "title": "h2",
+                    "link": "a",
+                    "location": "p",
+                },
+            },
+        )
+
+    assert fetched.jobs[0].title == "DOM Backend Engineer"
+    assert fetched.discovered_config == {
+        "type": "xhr_json",
+        "endpoint": "https://careers.example.test/api/jobs",
+        "mapping": {
+            "items_path": "",
+            "fields": {
+                "id": "id",
+                "title": "title",
+                "location": "location",
+                "apply_url": "url",
+            },
+        },
+        "needs_config": False,
+    }

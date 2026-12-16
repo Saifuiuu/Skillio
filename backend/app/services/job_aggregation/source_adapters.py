@@ -505,6 +505,7 @@ def _fetch_playwright(
     jobs: list[NormalizedJob] = []
     discovered: dict[str, Any] | None = None
     blocked_requests: list[str] = []
+    warnings: list[str] = []
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
@@ -574,41 +575,58 @@ def _fetch_playwright(
                 if jobs:
                     break
 
-            if not jobs and captured:
-                endpoint, payload, mapping = captured[0]
-                jobs = _normalize_mapped(
-                    payload,
-                    mapping,
-                    adapter_type="xhr_json",
-                    source_key=source_key,
-                    company_name=str(source["name"]),
-                    base_url=endpoint,
-                )
-                if jobs and _robots_allowed(client, endpoint):
+            for endpoint, payload, mapping in captured:
+                try:
+                    if not _robots_allowed(client, endpoint):
+                        warning = (
+                            "blocked_by_robots: robots.txt disallows captured JSON "
+                            f"endpoint {endpoint}"
+                        )
+                        warnings.append(warning)
+                        blocked_requests.append(endpoint)
+                        continue
+                    json_jobs = _normalize_mapped(
+                        payload,
+                        mapping,
+                        adapter_type="xhr_json",
+                        source_key=source_key,
+                        company_name=str(source["name"]),
+                        base_url=endpoint,
+                    )
+                except SourceFetchError as exc:
+                    warnings.append(f"{endpoint}: {exc}")
+                    continue
+                if json_jobs:
+                    if not jobs:
+                        jobs = json_jobs
                     discovered = {
                         "type": "xhr_json",
                         "endpoint": endpoint,
                         "mapping": mapping,
                         "needs_config": False,
                     }
-                elif jobs:
-                    raise RobotsDisallowed(
-                        f"robots.txt disallows captured JSON endpoint {endpoint}"
-                    )
+                    break
             context.close()
             browser.close()
     except RobotsDisallowed:
         raise
     except (PlaywrightError, OSError, RuntimeError) as exc:
         raise SourceFetchError(f"Playwright failed: {exc}") from exc
+    for blocked_url in blocked_requests:
+        warning = f"blocked_by_robots: robots.txt disallows {blocked_url}"
+        if warning not in warnings:
+            warnings.append(warning)
+    if not jobs and blocked_requests:
+        raise RobotsDisallowed(
+            f"robots.txt disallows Playwright request {blocked_requests[0]}"
+        )
     if not jobs:
         reason = "no jobs matched the configured selectors or captured JSON"
-        if blocked_requests:
-            reason += f"; {len(blocked_requests)} subrequest(s) blocked by robots.txt"
         raise SourceFetchError(reason)
     return SourceFetchResult(
         jobs=jobs[:MAX_JOBS_PER_SOURCE],
         complete_snapshot=len(jobs) < MAX_JOBS_PER_SOURCE,
+        warnings=warnings,
         discovered_config=discovered,
     )
 

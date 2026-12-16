@@ -742,6 +742,7 @@ export type AggregationSourceResult = {
   is_paused?: boolean;
   fetched?: number;
   imported?: number;
+  warnings?: string[];
   error?: string | null;
 };
 

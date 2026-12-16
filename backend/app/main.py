@@ -21,8 +21,8 @@ from app.api.routes import (
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.rate_limit import limiter, rate_limit_exceeded_handler
-from app.services.job_aggregation.engine import run_configured_aggregation
 from app.services.job_aggregation.scheduler import (
+    run_startup_aggregation,
     start_aggregation_scheduler,
     stop_aggregation_scheduler,
 )
@@ -35,7 +35,7 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
             start_aggregation_scheduler()
         if settings.AGGREGATION_RUN_ON_STARTUP:
             startup_task = asyncio.create_task(
-                asyncio.to_thread(run_configured_aggregation, "startup")
+                asyncio.to_thread(run_startup_aggregation)
             )
 
     try:

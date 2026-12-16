@@ -112,9 +112,9 @@ export default function JobAggregationPage() {
         <form onSubmit={startRun} className="space-y-4 rounded-3xl border border-border bg-card p-6">
           <h2 className="font-semibold text-foreground">Run a source adapter</h2>
           <p className="text-sm text-muted-foreground">
-            Daily imports run at 03:00 PKT from boards configured in the backend&apos;s
-            <code className="mx-1 rounded bg-muted px-1.5 py-0.5">AGGREGATION_SOURCES_JSON</code>
-            setting. Add verified Greenhouse or Lever boards there and restart the backend.
+            Configured company sources run automatically at startup and at 01:00,
+            07:00, 13:00 and 21:00 Asia/Karachi. Use this form to trigger an
+            additional manual run.
           </p>
           <div className="grid gap-4 sm:grid-cols-3">
             <label className="space-y-1.5 text-sm font-medium">
@@ -214,6 +214,11 @@ export default function JobAggregationPage() {
                   {result.adapters_failed?.map((attempt, attemptIndex) => (
                     <p key={`${attempt.adapter}-${attemptIndex}`} className="pl-4 text-xs text-muted-foreground">
                       {attempt.adapter}: {attempt.status} · {attempt.reason}
+                    </p>
+                  ))}
+                  {result.warnings?.map((warning, warningIndex) => (
+                    <p key={`${result.source_id ?? result.provider}-${warningIndex}`} className="pl-4 text-xs text-muted-foreground">
+                      {warning}
                     </p>
                   ))}
                 </div>

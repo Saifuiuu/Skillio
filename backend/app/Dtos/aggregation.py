@@ -1,5 +1,5 @@
 import uuid
-from datetime import date, datetime
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -85,7 +85,7 @@ class AggregationRunOut(BaseModel):
     source_results: list[dict]
     imported_count: int
     error: str | None
-    scheduled_for: date | None
+    scheduled_for: datetime | None
     started_at: datetime | None
     completed_at: datetime | None
     created_at: datetime

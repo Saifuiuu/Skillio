@@ -89,6 +89,8 @@ def _adapter_is_resolved(adapter: dict[str, Any]) -> bool:
         return bool(adapter.get("listing_url"))
     if adapter_type == "jsonld":
         return bool(adapter.get("listing_url") or adapter.get("listing_urls"))
+    if adapter_type == "playwright":
+        return bool(adapter.get("listing_url") or adapter.get("listing_urls"))
     return False
 
 
