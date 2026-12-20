@@ -11,6 +11,7 @@ from app.services.job_aggregation.adapters import (
     GreenhouseAdapter,
     LeverAdapter,
     RobotsDisallowed,
+    SourceFetchError,
     SourceSelection,
 )
 
@@ -391,3 +392,67 @@ def test_playwright_persists_captured_json_when_dom_jobs_are_available(
         },
         "needs_config": False,
     }
+
+
+def test_greenhouse_adapter_reports_http_404_error():
+    def handler(request):
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /\n")
+        return httpx.Response(404)
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(SourceFetchError) as exc_info,
+    ):
+        GreenhouseAdapter().fetch(
+            client,
+            SourceSelection(provider="greenhouse", board="missing", company_name="Missing"),
+        )
+
+    msg = str(exc_info.value)
+    assert "HTTP 404" in msg
+    assert "boards-api.greenhouse.io" in msg
+    assert "content=true" not in msg
+
+
+def test_greenhouse_adapter_reports_http_500_error(monkeypatch):
+    def handler(request):
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /\n")
+        return httpx.Response(500)
+
+    monkeypatch.setattr(adapters.time, "sleep", lambda _: None)
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(SourceFetchError) as exc_info,
+    ):
+        GreenhouseAdapter().fetch(
+            client,
+            SourceSelection(provider="greenhouse", board="acme", company_name="Acme"),
+        )
+
+    msg = str(exc_info.value)
+    assert "HTTP 500" in msg
+    assert "boards-api.greenhouse.io" in msg
+
+
+def test_greenhouse_adapter_reports_timeout_error(monkeypatch):
+    def handler(request):
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /\n")
+        raise httpx.ReadTimeout("timed out at https://secret.example/?token=xyz")
+
+    monkeypatch.setattr(adapters.time, "sleep", lambda _: None)
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(SourceFetchError) as exc_info,
+    ):
+        GreenhouseAdapter().fetch(
+            client,
+            SourceSelection(provider="greenhouse", board="acme", company_name="Acme"),
+        )
+
+    msg = str(exc_info.value)
+    assert "timeout" in msg
+    assert "boards-api.greenhouse.io" in msg
+    assert "token=xyz" not in msg

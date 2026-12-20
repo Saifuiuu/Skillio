@@ -1,3 +1,5 @@
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -5,11 +7,18 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 
+# Disable background aggregation scheduler/startup runs during tests before importing app.
+os.environ["AGGREGATION_SCHEDULER_ENABLED"] = "false"
+os.environ["AGGREGATION_RUN_ON_STARTUP"] = "false"
+
 import app.models  # noqa: F401
 from app.core.config import settings
 from app.core.database import Base, SessionLocal, get_db
 from app.core.rate_limit import limiter
 from app.main import app as fastapi_app
+
+settings.AGGREGATION_SCHEDULER_ENABLED = False
+settings.AGGREGATION_RUN_ON_STARTUP = False
 
 
 def _assert_test_db_isolated() -> None:

@@ -122,6 +122,12 @@ def _validated_public_host(url: str) -> str:
     return host
 
 
+def _describe_http_error(exc: httpx.HTTPError) -> str:
+    if isinstance(exc, httpx.TimeoutException):
+        return "timeout"
+    return f"network error: {type(exc).__name__}"
+
+
 def _request_with_retry(
     client: httpx.Client,
     url: str,
@@ -129,7 +135,7 @@ def _request_with_retry(
     params: dict[str, str] | None = None,
     allow_client_errors: bool = False,
 ) -> httpx.Response:
-    _validated_public_host(url)
+    host = _validated_public_host(url)
     for attempt in range(3):
         try:
             response = client.get(
@@ -145,13 +151,13 @@ def _request_with_retry(
                     continue
             if response.status_code >= 400 and not allow_client_errors:
                 raise SourceFetchError(
-                    f"Source {urlparse(url).hostname} returned HTTP {response.status_code}"
+                    f"Source {host} returned HTTP {response.status_code}"
                 )
             if response.status_code < 400:
                 response.raise_for_status()
             if len(response.content) > _MAX_RESPONSE_BYTES:
                 raise SourceFetchError(
-                    f"Response from {urlparse(url).hostname} exceeds size limit"
+                    f"Response from {host} exceeds size limit"
                 )
             return response
         except SourceFetchError:
@@ -159,10 +165,10 @@ def _request_with_retry(
         except httpx.HTTPError as exc:
             if attempt == 2:
                 raise SourceFetchError(
-                    f"Failed to fetch from {urlparse(url).hostname} after retries"
+                    f"Failed to fetch from {host} after retries: {_describe_http_error(exc)}"
                 ) from exc
             time.sleep(0.25 * (2**attempt) * random.uniform(0.75, 1.25))
-    raise SourceFetchError(f"Failed to fetch from {urlparse(url).hostname} after retries")
+    raise SourceFetchError(f"Failed to fetch from {host} after retries")
 
 
 def _cache_disallow_all(host: str, now: float) -> RobotFileParser:
@@ -271,7 +277,11 @@ def _get_json(
         failures,
         time.monotonic() if failures >= _CIRCUIT_FAILURE_LIMIT else 0.0,
     )
-    raise SourceFetchError(f"Failed to fetch from {host} after retries") from last_error
+    if isinstance(last_error, SourceFetchError):
+        raise SourceFetchError(str(last_error)) from last_error
+    raise SourceFetchError(
+        f"Failed to fetch from {host}: invalid JSON ({type(last_error).__name__})"
+    ) from last_error
 
 
 def _normalize(
