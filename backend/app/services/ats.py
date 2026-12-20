@@ -83,6 +83,12 @@ def score_ats_compatibility(
             if isinstance(skill, str) and normalize_skill(skill)
         )
     )
+    skill_display_names: dict[str, str] = {}
+    for skill in job_skills:
+        if isinstance(skill, str):
+            normalized = normalize_skill(skill)
+            if normalized and normalized not in skill_display_names:
+                skill_display_names[normalized] = skill.strip()
     matched_skills = [
         skill
         for skill in required_skills
@@ -125,7 +131,9 @@ def score_ats_compatibility(
     if missing_skills:
         recommendations.append(
             "Consider clearly describing relevant experience with: "
-            + ", ".join(missing_skills[:8])
+            + ", ".join(
+                skill_display_names.get(skill, skill) for skill in missing_skills[:8]
+            )
         )
     if not isinstance(experience, list) or not experience:
         recommendations.append("Add a clearly labeled work experience section.")
