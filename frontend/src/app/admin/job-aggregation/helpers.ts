@@ -14,32 +14,32 @@ export const PROVIDER_HELPERS: Record<
   greenhouse: {
     label: "Greenhouse",
     placeholder: "acme",
-    helper: "boards.greenhouse.io/<identifier> mein sirf identifier",
+    helper: "Enter only the identifier from boards.greenhouse.io/<identifier>",
   },
   lever: {
     label: "Lever",
     placeholder: "acme",
-    helper: "jobs.lever.co/<identifier> mein sirf identifier",
+    helper: "Enter only the identifier from jobs.lever.co/<identifier>",
   },
   ashby: {
     label: "Ashby",
     placeholder: "acme",
-    helper: "jobs.ashbyhq.com/<identifier> mein sirf identifier",
+    helper: "Enter only the identifier from jobs.ashbyhq.com/<identifier>",
   },
   smartrecruiters: {
     label: "SmartRecruiters",
     placeholder: "AcmeCorp",
-    helper: "jobs.smartrecruiters.com/<identifier> mein sirf identifier",
+    helper: "Enter only the identifier from jobs.smartrecruiters.com/<identifier>",
   },
   workable: {
     label: "Workable",
     placeholder: "acme",
-    helper: "apply.workable.com/<identifier> mein sirf identifier",
+    helper: "Enter only the identifier from apply.workable.com/<identifier>",
   },
   recruitee: {
     label: "Recruitee",
     placeholder: "acme",
-    helper: "<identifier>.recruitee.com mein sirf identifier",
+    helper: "Enter only the identifier from <identifier>.recruitee.com",
   },
 };
 
@@ -52,7 +52,7 @@ export function validateManualSource(source: AggregationSource): {
   const companyName = source.company_name.trim();
 
   if (!board) {
-    errors.board = "Identifier likhna zaroori hai.";
+    errors.board = "Board identifier is required.";
   } else if (
     /http/i.test(board) ||
     board.includes("/") ||
@@ -60,13 +60,13 @@ export function validateManualSource(source: AggregationSource): {
     board.includes(">") ||
     /\s/.test(board)
   ) {
-    errors.board = "Sirf identifier likho, poora URL nahi";
+    errors.board = "Enter only the identifier, not the full link";
   } else if (!/^[A-Za-z0-9_-]+$/.test(board)) {
-    errors.board = "Sirf letters, numbers, _ ya - use karo.";
+    errors.board = "Use only letters, numbers, underscores (_) or hyphens (-).";
   }
 
   if (!companyName) {
-    errors.company_name = "Company name zaroori hai.";
+    errors.company_name = "Company name is required.";
   }
 
   return errors;

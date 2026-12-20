@@ -69,7 +69,7 @@ export default function SourceCardList({
 
       {visibleSources.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-border bg-card/60 p-8 text-center text-sm text-muted-foreground">
-          Is filter mein koi source nahi hai.
+          No sources match this filter.
         </div>
       ) : (
         <div className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-3">

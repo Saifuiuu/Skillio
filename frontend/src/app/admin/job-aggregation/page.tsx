@@ -218,7 +218,7 @@ useEffect(() => {
           />
         ) : (
           <section className="rounded-2xl border border-dashed border-border bg-card/60 p-8 text-center text-sm text-muted-foreground">
-            Koi configured company source nahi hai.
+            No company sources are configured yet.
           </section>
         )}
 

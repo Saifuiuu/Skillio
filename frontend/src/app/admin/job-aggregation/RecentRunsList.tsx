@@ -63,9 +63,9 @@ export default function RecentRunsList({
         </div>
       ) : runs.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-border bg-card/60 p-8 text-center">
-          <p className="text-sm font-medium text-foreground">Koi run nahi hua</p>
+          <p className="text-sm font-medium text-foreground">No runs yet</p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Manual run start karein ya scheduled aggregation ka intezar karein.
+            Start a manual run or wait for the next scheduled aggregation run.
           </p>
         </div>
       ) : (
@@ -141,7 +141,7 @@ export default function RecentRunsList({
 
                     {run.source_results.length === 0 ? (
                       <p className="text-muted-foreground">
-                        Is run mein koi source result record nahi hua.
+                        No source results were recorded for this run.
                       </p>
                     ) : (
                       <ul className="divide-y divide-border/50">
