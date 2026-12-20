@@ -51,3 +51,14 @@ def test_ats_does_not_award_full_score_when_resume_and_job_have_no_criteria():
     assert result.keyword_coverage == 1.0
     assert result.structure_score == 0.0
     assert result.score == 0
+
+
+def test_ats_recommendation_preserves_original_job_skill_casing():
+    result = score_ats_compatibility(
+        "",
+        {"skills": ["python"]},
+        {"title": "", "description": "", "skills": ["Python", "FastAPI", "FastAPI"]},
+    )
+
+    assert "FastAPI" in result.recommendations[0]
+    assert "fastapi" not in result.recommendations[0]

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import html
 import ipaddress
+import logging
 import random
 import time
 from dataclasses import dataclass, field
@@ -12,6 +13,8 @@ from urllib.robotparser import RobotFileParser
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+logger = logging.getLogger(__name__)
 
 USER_AGENT = "SkillioJobAggregator/1.0"
 _ALLOWED_HOSTS = {
@@ -162,6 +165,14 @@ def _request_with_retry(
     raise SourceFetchError(f"Failed to fetch from {urlparse(url).hostname} after retries")
 
 
+def _cache_disallow_all(host: str, now: float) -> RobotFileParser:
+    parser = RobotFileParser()
+    parser.set_url(f"https://{host}/robots.txt")
+    parser.parse(["User-agent: *", "Disallow: /"])
+    _robots_cache[host] = (now + _ROBOTS_CACHE_SECONDS, parser)
+    return parser
+
+
 def _robots_allowed(client: httpx.Client, url: str) -> bool:
     host = _validated_public_host(url)
     now = time.monotonic()
@@ -169,24 +180,56 @@ def _robots_allowed(client: httpx.Client, url: str) -> bool:
     if cached and cached[0] > now:
         parser = cached[1]
     else:
-        response = _request_with_retry(
-            client, f"https://{host}/robots.txt", allow_client_errors=True
-        )
-        if response.status_code in {401, 403}:
+        try:
+            response = _request_with_retry(
+                client, f"https://{host}/robots.txt", allow_client_errors=True
+            )
+        except SourceFetchError as exc:
+            logger.warning(
+                "Could not fetch robots.txt for %s (%s); treating host as disallowed for this run",
+                host,
+                exc,
+            )
+            _cache_disallow_all(host, now)
+            raise RobotsDisallowed(
+                f"robots.txt unavailable for {host}; treating as disallowed"
+            ) from exc
+        if response.status_code == 403:
+            _cache_disallow_all(host, now)
             return False
         if response.status_code == 429:
-            raise SourceFetchError(f"robots.txt rate-limited access to {host}")
+            logger.warning(
+                "robots.txt rate-limited access to %s (HTTP 429); treating host as disallowed for this run",
+                host,
+            )
+            _cache_disallow_all(host, now)
+            raise RobotsDisallowed(
+                f"robots.txt rate-limited access to {host}; treating as disallowed"
+            )
         if 400 <= response.status_code < 500:
             parser = RobotFileParser()
             parser.set_url(f"https://{host}/robots.txt")
             parser.parse([])
         elif response.status_code >= 300:
-            raise SourceFetchError(
-                f"Could not verify robots.txt for {host} (HTTP {response.status_code})"
+            logger.warning(
+                "Could not verify robots.txt for %s (HTTP %s); treating host as disallowed for this run",
+                host,
+                response.status_code,
+            )
+            _cache_disallow_all(host, now)
+            raise RobotsDisallowed(
+                f"Could not verify robots.txt for {host} (HTTP {response.status_code}); treating as disallowed"
             )
         else:
             if len(response.content) > 256_000:
-                raise SourceFetchError(f"robots.txt from {host} is too large")
+                logger.warning(
+                    "robots.txt from %s is too large; treating host as disallowed for this run",
+                    host,
+                )
+                _cache_disallow_all(host, now)
+                raise RobotsDisallowed(
+                    f"robots.txt from {host} is too large; treating as disallowed"
+                )
             parser = RobotFileParser()
             parser.set_url(f"https://{host}/robots.txt")
             parser.parse(response.text.splitlines())
@@ -210,6 +253,8 @@ def _get_json(
     host = _host(url)
     if _circuit_is_open(host):
         raise SourceFetchError(f"Circuit breaker is open for {host}")
+    if not _robots_allowed(client, url):
+        raise RobotsDisallowed(f"robots.txt disallows access to {url}")
 
     try:
         payload = _request_with_retry(client, url, params=params).json()
