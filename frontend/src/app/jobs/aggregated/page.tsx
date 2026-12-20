@@ -25,7 +25,8 @@ export default function AggregatedJobsPage() {
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- data fetch on mount
+useEffect(() => { void load(); }, [load]);
 
   if (authLoading) return <DashboardSkeleton />;
 

@@ -56,9 +56,10 @@ export default function JobAggregationPage() {
     }
   }, []);
 
-  useEffect(() => {
-    if (user?.role === "admin") void refreshRuns();
-  }, [refreshRuns, user]);
+useEffect(() => {
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- data fetch on mount
+  if (user?.role === "admin") void refreshRuns();
+}, [refreshRuns, user]);
 
   async function startRun(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
