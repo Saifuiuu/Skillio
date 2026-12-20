@@ -31,13 +31,12 @@ from app.services.job_aggregation.scheduler import (
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
     startup_task: asyncio.Task | None = None
-    if not settings.TEST_DATABASE_URL:
-        if settings.AGGREGATION_SCHEDULER_ENABLED:
-            start_aggregation_scheduler()
-        if settings.AGGREGATION_RUN_ON_STARTUP:
-            startup_task = asyncio.create_task(
-                asyncio.to_thread(run_startup_aggregation)
-            )
+    if settings.AGGREGATION_SCHEDULER_ENABLED:
+        start_aggregation_scheduler()
+    if settings.AGGREGATION_RUN_ON_STARTUP:
+        startup_task = asyncio.create_task(
+            asyncio.to_thread(run_startup_aggregation)
+        )
 
     try:
         yield
