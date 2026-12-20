@@ -12,6 +12,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -70,10 +71,10 @@ class AggregatedJobSource(Base):
     external_id: Mapped[str] = mapped_column(String(200), nullable=False)
     source_url: Mapped[str] = mapped_column(String(1000), nullable=False)
     missed_runs: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default="0"
+        Integer, nullable=False, default=0, server_default=text("0")
     )
     is_active: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default="true"
+        Boolean, nullable=False, default=True, server_default=text("true")
     )
     last_snapshot_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     last_seen_at: Mapped[datetime] = mapped_column(
@@ -97,10 +98,10 @@ class AggregationRun(Base):
     )
     requested_sources: Mapped[list[dict]] = mapped_column(JSONB, nullable=False)
     source_results: Mapped[list[dict]] = mapped_column(
-        JSONB, nullable=False, default=list, server_default="'[]'"
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
     )
     imported_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default="0"
+        Integer, nullable=False, default=0, server_default=text("0")
     )
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     scheduled_for: Mapped[datetime | None] = mapped_column(
@@ -128,25 +129,25 @@ class AggregationSourceRecord(Base):
     source_key: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     enabled: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default="false"
+        Boolean, nullable=False, default=False, server_default=text("false")
     )
     needs_config: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default="false"
+        Boolean, nullable=False, default=False, server_default=text("false")
     )
     auto_enable_on_resolve: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default="false"
+        Boolean, nullable=False, default=False, server_default=text("false")
     )
     adapters: Mapped[list[dict]] = mapped_column(JSONB, nullable=False)
     config: Mapped[dict] = mapped_column(JSONB, nullable=False)
     needs_attention: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default="false"
+        Boolean, nullable=False, default=False, server_default=text("false")
     )
     attention_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     consecutive_failures: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default="0"
+        Integer, nullable=False, default=0, server_default=text("0")
     )
     is_paused: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default="false"
+        Boolean, nullable=False, default=False, server_default=text("false")
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

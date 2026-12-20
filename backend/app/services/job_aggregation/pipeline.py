@@ -157,6 +157,10 @@ def _persist_source_jobs_with_counts(
                 affected_job_ids.add(source_row.job_id)
             source_row.last_snapshot_on = snapshot_date
 
+    # Flush pending source inserts/updates so the active_sources query below sees them
+    # even when SessionLocal has autoflush=False.
+    db.flush()
+
     for job_id in affected_job_ids:
         job = db.get(AggregatedJob, job_id)
         if job is None:

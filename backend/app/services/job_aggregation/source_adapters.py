@@ -177,7 +177,7 @@ def _fetch_response(
     _validated_public_host(url)
     if api:
         _host(url)
-    elif not _robots_allowed(client, url):
+    if not _robots_allowed(client, url):
         raise RobotsDisallowed(f"robots.txt disallows access to {url}")
     return _request_with_retry(client, url)
 
@@ -642,12 +642,6 @@ def _route_playwright_request(
     if not url.startswith(("http://", "https://")):
         route.continue_()
         return
-    try:
-        if _host(url):
-            route.continue_()
-            return
-    except SourceFetchError:
-        pass
     try:
         if _robots_allowed(client, url):
             route.continue_()

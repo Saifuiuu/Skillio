@@ -7,6 +7,7 @@ import pytest
 
 from app.services.job_aggregation import adapters, source_adapters
 from app.services.job_aggregation.adapters import (
+    AshbyAdapter,
     GreenhouseAdapter,
     LeverAdapter,
     RobotsDisallowed,
@@ -42,7 +43,7 @@ def test_greenhouse_adapter_checks_robots_and_normalizes_listing():
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         fetched = GreenhouseAdapter().fetch(
             client,
-            SourceSelection("greenhouse", "acme", "Acme"),
+            SourceSelection(provider="greenhouse", board="acme", company_name="Acme"),
         )
 
     assert fetched.complete_snapshot is True
@@ -70,7 +71,7 @@ def test_greenhouse_adapter_refuses_robots_disallowed_path():
     ):
      GreenhouseAdapter().fetch(
         client,
-                SourceSelection("greenhouse", "acme", "Acme"),
+                SourceSelection(provider="greenhouse", board="acme", company_name="Acme"),
             )
 
     assert api_called is False
@@ -96,7 +97,7 @@ def test_lever_adapter_normalizes_public_postings():
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         fetched = LeverAdapter().fetch(
             client,
-            SourceSelection("lever", "acme", "Acme"),
+            SourceSelection(provider="lever", board="acme", company_name="Acme"),
         )
 
     assert fetched.complete_snapshot is True
@@ -120,11 +121,149 @@ def test_greenhouse_adapter_retries_transient_server_errors(monkeypatch):
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         fetched = GreenhouseAdapter().fetch(
             client,
-            SourceSelection("greenhouse", "acme", "Acme"),
+            SourceSelection(provider="greenhouse", board="acme", company_name="Acme"),
         )
 
     assert fetched.jobs == []
     assert api_calls == 2
+
+
+def test_lever_adapter_refuses_robots_disallowed_path():
+    api_called = False
+
+    def handler(request):
+        nonlocal api_called
+        if request.url.path == "/robots.txt":
+            return httpx.Response(
+                200,
+                text="User-agent: *\nDisallow: /v0/postings/\n",
+            )
+        api_called = True
+        return httpx.Response(200, json=[])
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(RobotsDisallowed),
+    ):
+        LeverAdapter().fetch(
+            client,
+            SourceSelection(provider="lever", board="acme", company_name="Acme"),
+        )
+
+    assert api_called is False
+
+
+def test_greenhouse_adapter_allows_when_robots_returns_404():
+    api_called = False
+
+    def handler(request):
+        nonlocal api_called
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        api_called = True
+        return httpx.Response(
+            200,
+            json={
+                "jobs": [
+                    {
+                        "id": 99,
+                        "title": "Platform Engineer",
+                        "content": "<p>Run infrastructure</p>",
+                        "location": {"name": "Remote"},
+                        "absolute_url": "https://boards.greenhouse.io/acme/jobs/99",
+                    }
+                ]
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        fetched = GreenhouseAdapter().fetch(
+            client,
+            SourceSelection(provider="greenhouse", board="acme", company_name="Acme"),
+        )
+
+    assert api_called is True
+    assert len(fetched.jobs) == 1
+    assert fetched.jobs[0].external_id == "99"
+
+
+def test_greenhouse_adapter_refuses_when_robots_returns_500(monkeypatch):
+    api_called = False
+
+    def handler(request):
+        nonlocal api_called
+        if request.url.path == "/robots.txt":
+            return httpx.Response(500)
+        api_called = True
+        return httpx.Response(200, json={"jobs": []})
+
+    monkeypatch.setattr(adapters.time, "sleep", lambda _: None)
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(RobotsDisallowed),
+    ):
+        GreenhouseAdapter().fetch(
+            client,
+            SourceSelection(provider="greenhouse", board="acme", company_name="Acme"),
+        )
+
+    assert api_called is False
+
+
+def test_ashby_adapter_allows_when_robots_returns_401():
+    api_called = False
+
+    def handler(request):
+        nonlocal api_called
+        if request.url.path == "/robots.txt":
+            return httpx.Response(401)
+        api_called = True
+        return httpx.Response(
+            200,
+            json={
+                "jobs": [
+                    {
+                        "id": "ashby-1",
+                        "title": "Security Engineer",
+                        "description": "Protect services",
+                        "location": "Remote",
+                        "applyUrl": "https://jobs.ashbyhq.com/acme/ashby-1/application",
+                    }
+                ]
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        fetched = AshbyAdapter().fetch(
+            client,
+            SourceSelection(provider="ashby", board="acme", company_name="Acme"),
+        )
+
+    assert api_called is True
+    assert len(fetched.jobs) == 1
+    assert fetched.jobs[0].external_id == "ashby-1"
+
+
+def test_greenhouse_adapter_refuses_when_robots_returns_403():
+    api_called = False
+
+    def handler(request):
+        nonlocal api_called
+        if request.url.path == "/robots.txt":
+            return httpx.Response(403)
+        api_called = True
+        return httpx.Response(200, json={"jobs": []})
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(RobotsDisallowed),
+    ):
+        GreenhouseAdapter().fetch(
+            client,
+            SourceSelection(provider="greenhouse", board="acme", company_name="Acme"),
+        )
+
+    assert api_called is False
 
 
 def test_playwright_persists_captured_json_when_dom_jobs_are_available(
