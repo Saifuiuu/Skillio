@@ -14,7 +14,7 @@ export default function AuthCard({
   children,
 }: {
   title: string;
-  subtitle: string;
+  subtitle: ReactNode;
   children: ReactNode;
 }) {
   return (

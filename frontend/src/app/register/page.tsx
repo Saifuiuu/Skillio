@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import AuthCard, { buttonClass, inputClass } from "@/components/AuthCard";
+import BrandName from "@/components/BrandName";
 import GoogleSignInButton from "@/components/GoogleSignInButton";
 import PasswordInput from "@/components/PasswordInput";
 import { useAuth } from "@/components/AuthProvider";
@@ -75,7 +76,7 @@ export default function RegisterPage() {
       return (
         <AuthCard
           title="Account created"
-          subtitle="We sent a verification link to your email. You can start using Skillio now; a reminder stays on your dashboard until you verify."
+          subtitle={<>We sent a verification link to your email. You can start using <BrandName /> now; a reminder stays on your dashboard until you verify.</>}
         >
           <button
             type="button"
@@ -108,7 +109,7 @@ export default function RegisterPage() {
   }
 
   return (
-    <AuthCard title="Create your account" subtitle="Choose how you want to use Skillio.">
+    <AuthCard title="Create your account" subtitle={<>Choose how you want to use <BrandName />.</>}>
       <div className="space-y-4">
         <GoogleSignInButton label="Continue with Google" />
         <p className="text-center text-xs text-muted-foreground">

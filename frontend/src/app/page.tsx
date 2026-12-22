@@ -15,6 +15,7 @@ import {
   Video,
 } from "lucide-react";
 import PublicShell from "@/components/PublicShell";
+import BrandName from "@/components/BrandName";
 import { LinkButton } from "@/components/ui/button";
 import { SurfaceCard } from "@/components/ui/SurfaceCard";
 import { useAuth } from "@/components/AuthProvider";
@@ -147,7 +148,7 @@ export default function Home() {
         <section className="space-y-6">
           <div className="space-y-2 text-center sm:text-left">
             <h2 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-              How Skillio works
+              How <BrandName /> works
             </h2>
             <p className="text-sm text-muted-foreground">
               A transparent, step-by-step workflow built specifically for technical hiring.
@@ -188,7 +189,7 @@ export default function Home() {
                 </span>
                 <h3 className="text-sm font-semibold text-foreground">Upload CV</h3>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  Upload a PDF or Word document. Skillio extracts raw document text immediately.
+                  Upload a PDF or Word document. <BrandName /> extracts raw document text immediately.
                 </p>
               </SurfaceCard>
               <SurfaceCard className="space-y-2">
@@ -457,7 +458,7 @@ export default function Home() {
             <div className="space-y-1">
               <div className="flex items-center gap-2">
                 <span className="font-semibold text-foreground tracking-tight text-sm">
-                  Skillio
+                  <BrandName />
                 </span>
                 <span>·</span>
                 <span>Final year project, SZABIST</span>

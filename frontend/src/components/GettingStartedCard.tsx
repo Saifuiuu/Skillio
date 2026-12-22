@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { Button, LinkButton } from "@/components/ui/button";
 import { SurfaceCard } from "@/components/ui/SurfaceCard";
+import BrandName from "@/components/BrandName";
 import type { Role, UserStatus } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -215,7 +216,7 @@ export default function GettingStartedCard({
               <Sparkles className="size-3.5" />
             </span>
             <h3 className="text-base font-semibold tracking-tight text-foreground">
-              Getting started with Skillio
+              Getting started with <BrandName />
             </h3>
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
