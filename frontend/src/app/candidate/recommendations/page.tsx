@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, FileText, Plus, Search, Sparkles } from "lucide-react";
 import DashboardShell from "@/components/DashboardShell";
+import BrandName from "@/components/BrandName";
 import { RecommendationsSkeleton } from "@/components/PageSkeletons";
 import { Button, LinkButton } from "@/components/ui/button";
 import { SurfaceCard } from "@/components/ui/SurfaceCard";
@@ -154,7 +155,7 @@ function RecommendationsContent() {
                 Analyze your CV to see recommendations
               </h3>
               <p className="text-sm text-muted-foreground max-w-md mx-auto">
-                Skillio calculates your baseline match by comparing the skills and experience
+                <BrandName /> calculates your baseline match by comparing the skills and experience
                 in your analyzed CV with job requirements.
               </p>
             </div>

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { cn } from "@/lib/utils";
+import BrandName from "@/components/BrandName";
 
 type LogoProps = {
   href?: string;
@@ -40,9 +41,7 @@ export default function Logo({
             className="size-full object-contain"
           />
         </div>
-        <span className="font-heading text-2xl font-semibold tracking-tight text-foreground">
-          Skillio
-        </span>
+        <BrandName className="text-2xl" />
       </Link>
     );
   }
@@ -67,9 +66,7 @@ export default function Logo({
           className="size-full object-contain"
         />
       </div>
-      <span className="font-heading text-xl font-semibold tracking-tight text-foreground">
-        Skillio
-      </span>
+      <BrandName className="text-xl" />
     </Link>
   );
 }

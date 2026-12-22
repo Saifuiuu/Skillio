@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import AuthCard, { buttonClass, inputClass } from "@/components/AuthCard";
+import BrandName from "@/components/BrandName";
 import GoogleSignInButton from "@/components/GoogleSignInButton";
 import PasswordInput from "@/components/PasswordInput";
 import { useAuth } from "@/components/AuthProvider";
@@ -123,7 +124,7 @@ function LoginForm() {
         </form>
       </div>
       <p className="mt-6 text-center text-sm text-muted-foreground">
-        New to Skillio?{" "}
+        New to <BrandName />?{" "}
         <Link href="/register" className="font-medium text-brand underline">
           Create an account
         </Link>

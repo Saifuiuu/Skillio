@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
 import AuthCard, { buttonClass, inputClass } from "@/components/AuthCard";
+import BrandName from "@/components/BrandName";
 import { useAuth } from "@/components/AuthProvider";
 import { ApiError, completeGoogleSignup, getGooglePending } from "@/lib/api";
 
@@ -100,7 +101,7 @@ export default function SelectRolePage() {
   return (
     <AuthCard
       title="Choose your role"
-      subtitle="Choose how you will use Skillio."
+      subtitle={<>Choose how you will use <BrandName />.</>}
     >
       <form onSubmit={onSubmit} className="space-y-4">
         <div>

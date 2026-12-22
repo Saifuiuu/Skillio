@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import DashboardShell, { DashboardSkeleton } from "@/components/DashboardShell";
+import BrandName from "@/components/BrandName";
 import {
   CardHeader,
   HatchedPlaceholder,
@@ -573,7 +574,7 @@ export default function DashboardPage() {
               </LinkButton>
             </SurfaceCard>
             <SurfaceCard variant="feature" className="md:col-span-2">
-              <CardHeader title="Platform" subtitle="Insights across Skillio" />
+              <CardHeader title="Platform" subtitle={<>Insights across <BrandName /></>} />
               <p className="text-sm text-ink-foreground/80">
                 Analytics coming soon
               </p>
