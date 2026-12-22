@@ -30,7 +30,7 @@ export default function CompanySection({
   return (
     <section
       id={group.anchorId}
-      className="scroll-mt-36 space-y-3"
+      className="scroll-mt-[calc(var(--nav-height)+5.5rem)] space-y-3"
       aria-labelledby={`${group.anchorId}-heading`}
     >
       <div className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-3 shadow-sm">

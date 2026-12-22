@@ -96,7 +96,7 @@ export default function ResetPasswordPage() {
   return (
     <Suspense
       fallback={
-        <main className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
+        <main className="flex min-h-dvh items-center justify-center text-sm text-muted-foreground">
           Loading...
         </main>
       }

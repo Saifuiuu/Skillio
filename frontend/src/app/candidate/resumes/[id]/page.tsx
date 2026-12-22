@@ -246,7 +246,7 @@ function ResumeDetailContent() {
 
   if (notFound || (!loading && !resume)) {
     return (
-      <main className="mx-auto flex min-h-screen max-w-3xl flex-col items-start justify-center px-4 py-10">
+      <main className="mx-auto flex min-h-dvh max-w-3xl flex-col items-start justify-center px-4 py-10">
         <h1 className="text-2xl font-semibold text-foreground">CV not found</h1>
         <p className="mt-2 text-sm text-muted-foreground">
           This CV may have been removed or the link is invalid.

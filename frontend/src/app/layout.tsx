@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter, Urbanist } from "next/font/google";
 import { AuthProvider } from "@/components/AuthProvider";
 import { ThemeProvider } from "@/components/ThemeProvider";
@@ -18,6 +18,12 @@ const urbanist = Urbanist({
   variable: "--font-heading",
   display: "swap",
 });
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+};
 
 export const metadata: Metadata = {
   title: "Skillio | Technical Hiring & IT Jobs",
@@ -53,7 +59,7 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
       <body
-        className={`${inter.className} min-h-screen bg-background text-foreground antialiased font-sans`}
+        className={`${inter.className} min-h-dvh bg-background text-foreground antialiased font-sans`}
       >
         <ToastProvider>
           <AuthProvider>
