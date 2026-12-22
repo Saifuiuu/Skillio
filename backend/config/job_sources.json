@@ -87,7 +87,7 @@
     },
     {
       "name": "Contour Software",
-      "enabled": false,
+      "enabled": true,
       "needs_config": false,
       "auto_enable_on_resolve": true,
       "career_urls": [
