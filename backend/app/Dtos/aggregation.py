@@ -15,6 +15,7 @@ AggregationAdapterType = Literal[
     "jsonld",
     "html_list",
     "xhr_json",
+    "paged_json_post",
     "playwright",
 ]
 
