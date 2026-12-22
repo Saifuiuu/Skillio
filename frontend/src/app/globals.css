@@ -54,6 +54,8 @@
 }
 
 :root {
+  /* Single source of truth for sticky navbar height (+ safe area on notched phones) */
+  --nav-height: calc(68px + env(safe-area-inset-top, 0px));
   /* Soft off-white canvas + warm coral accent */
   --background: #f4f1ec;
   --foreground: #1c1917;
@@ -93,6 +95,12 @@
   --sidebar-accent-foreground: #1c1917;
   --sidebar-border: #e7e0d6;
   --sidebar-ring: #e85d3b;
+}
+
+@media (min-width: 768px) {
+  :root {
+    --nav-height: calc(74px + env(safe-area-inset-top, 0px));
+  }
 }
 
 .dark {
@@ -141,9 +149,11 @@
   }
   body {
     @apply bg-background text-foreground;
+    overflow-x: clip;
   }
   html {
     @apply font-sans;
+    overflow-x: clip;
   }
   input[type="password"]::-ms-reveal,
   input[type="password"]::-ms-clear {

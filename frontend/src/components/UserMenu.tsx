@@ -102,7 +102,7 @@ export default function UserMenu({ user, onLogout, className }: UserMenuProps) {
           role="menu"
           aria-label="User account actions"
           aria-orientation="vertical"
-          className="menu-animate-in absolute right-0 mt-2 w-60 rounded-2xl border border-border bg-card p-2 shadow-xl z-50 focus:outline-none"
+          className="menu-animate-in absolute right-0 mt-2 w-60 max-w-[calc(100vw-2rem)] rounded-2xl border border-border bg-card p-2 shadow-xl z-50 focus:outline-none"
         >
           {/* User info */}
           <div className="px-3 py-2 border-b border-border/60 mb-1">
@@ -122,7 +122,7 @@ export default function UserMenu({ user, onLogout, className }: UserMenuProps) {
             href="/dashboard"
             role="menuitem"
             onClick={() => setOpen(false)}
-            className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium text-foreground transition-colors duration-150 hover:bg-muted active:scale-[0.99] md:hidden cursor-pointer"
+            className="flex min-h-[44px] items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium text-foreground transition-colors duration-150 hover:bg-muted active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:hidden cursor-pointer"
           >
             <LayoutDashboard className="size-4 text-muted-foreground" aria-hidden />
             <span>Dashboard</span>
@@ -137,7 +137,7 @@ export default function UserMenu({ user, onLogout, className }: UserMenuProps) {
                 setOpen(false);
                 onLogout();
               }}
-              className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium text-foreground transition-colors duration-150 hover:bg-muted active:scale-[0.99] cursor-pointer"
+              className="flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium text-foreground transition-colors duration-150 hover:bg-muted active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
             >
               <span>Log out</span>
               <LogOut className="size-4 text-muted-foreground" aria-hidden />

@@ -19,7 +19,7 @@ export default function CompanyIndex({
   return (
     <nav
       aria-label="Filter or jump to company"
-      className="sticky top-[72px] z-30 -mx-1 rounded-2xl border border-border bg-background/95 px-2 py-2 shadow-sm backdrop-blur"
+      className="sticky top-[calc(var(--nav-height)+0.5rem)] z-30 -mx-1 rounded-2xl border border-border bg-background/95 px-2 py-2 shadow-sm backdrop-blur"
     >
       <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
         <button

@@ -26,7 +26,7 @@ function AppShellInner({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="relative min-h-screen bg-background">
+    <div className="relative min-h-dvh bg-background">
       <TopNav />
       {user && <IconRail role={user.role} onLogout={logout} />}
       {children}
@@ -36,7 +36,7 @@ function AppShellInner({ children }: { children: ReactNode }) {
 
 export default function AppShell({ children }: { children: ReactNode }) {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-background" />}>
+    <Suspense fallback={<div className="min-h-dvh bg-background" />}>
       <AppShellInner>{children}</AppShellInner>
     </Suspense>
   );
