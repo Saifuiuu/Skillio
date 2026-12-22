@@ -88,17 +88,36 @@
     {
       "name": "Contour Software",
       "enabled": false,
-      "needs_config": true,
+      "needs_config": false,
       "auto_enable_on_resolve": true,
       "career_urls": [
         "https://contour-software.com/jobs/"
       ],
       "adapters": [
         {
-          "type": "playwright",
-          "listing_url": "https://contour-software.com/jobs/",
-          "selectors": null,
-          "needs_config": true
+          "type": "paged_json_post",
+          "endpoint": "https://contour-software.com/service.php?slug=jobs",
+          "page_size": 12,
+          "request_body_template": {
+            "appliedFacets": {
+              "locations": [],
+              "timeType": [],
+              "jobFamilyGroup": [],
+              "workerSubType": []
+            },
+            "limit": 12,
+            "offset": 0,
+            "searchText": ""
+          },
+          "items_path": "jobPostings",
+          "total_path": "total",
+          "mapping": {
+            "title": "title",
+            "external_id": "bulletFields[0]",
+            "location": "locationsText",
+            "link_template": "https://contour-software.com/job-detail/?jobPath={externalPath}&jobTitle={title}"
+          },
+          "needs_config": false
         }
       ]
     }

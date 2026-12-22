@@ -25,6 +25,7 @@ from app.services.job_aggregation.adapters import (
     _validated_public_host,
     adapter_for,
 )
+from app.services.job_aggregation.paged_json_post import fetch_paged_json_post
 
 logger = logging.getLogger(__name__)
 
@@ -716,13 +717,20 @@ def fetch_configured_adapter(
             },
             jazzhr=True,
         )
-    if adapter_type in {"jsonld", "html_list", "xhr_json", "playwright"}:
+    if adapter_type in {
+        "jsonld",
+        "html_list",
+        "xhr_json",
+        "paged_json_post",
+        "playwright",
+    }:
         fetchers = {
             "jsonld": _fetch_jsonld,
             "html_list": lambda http, src, key, cfg: _fetch_html_list(
                 http, src, key, cfg
             ),
             "xhr_json": _fetch_xhr_json,
+            "paged_json_post": fetch_paged_json_post,
             "playwright": _fetch_playwright,
         }
         return fetchers[adapter_type](client, source, source_key, adapter_config)
