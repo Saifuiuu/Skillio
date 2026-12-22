@@ -15,5 +15,7 @@ python-docx
 python-multipart
 APScheduler>=3.10,<4
 beautifulsoup4
+soupsieve
 playwright>=1.48,<2
 tzdata
+ruff
