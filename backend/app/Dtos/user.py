@@ -13,6 +13,7 @@ class UserOut(BaseModel):
     role: Role
     status: UserStatus
     email_verified: bool
+    has_password: bool = False
     approved_at: datetime | None = None
     created_at: datetime
 

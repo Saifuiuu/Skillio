@@ -5,17 +5,17 @@ from unittest.mock import MagicMock, patch
 from sqlalchemy import select
 
 from app.core.security import (
-    create_password_reset_token,
     create_refresh_token,
     hash_password,
 )
 from app.models.user import Role, User, UserStatus
+from app.services.auth_tokens import TOKEN_TYPE_PASSWORD_RESET, issue_auth_token
 
 
 def _register(
     client,
     email: str,
-    password: str = "password1",
+    password: str = "Password1!",
     role: str = "candidate",
     full_name: str = "Test User",
 ):
@@ -35,17 +35,23 @@ def test_reset_token_is_single_use(client, db_session):
     assert _register(client, "reset-once@example.com").status_code == 201
     user = db_session.scalar(select(User).where(User.email == "reset-once@example.com"))
     assert user is not None
-    token = create_password_reset_token(user.id, token_version=user.token_version)
+    _, token = issue_auth_token(
+        db_session,
+        user_id=user.id,
+        token_type=TOKEN_TYPE_PASSWORD_RESET,
+        expires_minutes=15,
+    )
+    db_session.commit()
 
     first = client.post(
         "/auth/reset-password",
-        json={"token": token, "password": "newpass11"},
+        json={"token": token, "password": "Newpass11!"},
     )
     assert first.status_code == 204
 
     second = client.post(
         "/auth/reset-password",
-        json={"token": token, "password": "newpass22"},
+        json={"token": token, "password": "Newpass22!"},
     )
     assert second.status_code == 400
 
@@ -53,7 +59,7 @@ def test_reset_token_is_single_use(client, db_session):
 def test_old_refresh_token_invalid_after_password_reset(client, db_session):
     """Bug (b): refresh cookie issued before reset must fail after reset."""
     email = "refresh-kill@example.com"
-    password = "password1"
+    password = "Password1!"
     assert _register(client, email, password).status_code == 201
 
     login = client.post("/auth/login", json={"email": email, "password": password})
@@ -64,11 +70,17 @@ def test_old_refresh_token_invalid_after_password_reset(client, db_session):
     user = db_session.scalar(select(User).where(User.email == email))
     assert user is not None
     db_session.refresh(user)
-    reset_token = create_password_reset_token(user.id, token_version=user.token_version)
+    _, reset_token = issue_auth_token(
+        db_session,
+        user_id=user.id,
+        token_type=TOKEN_TYPE_PASSWORD_RESET,
+        expires_minutes=15,
+    )
+    db_session.commit()
 
     reset = client.post(
         "/auth/reset-password",
-        json={"token": reset_token, "password": "brandnew1"},
+        json={"token": reset_token, "password": "Brandnew1!"},
     )
     assert reset.status_code == 204
 
@@ -99,7 +111,7 @@ def test_stale_refresh_cookie_rejected_by_auth_refresh_endpoint(client, db_sessi
 def test_google_link_invalidates_password_on_unverified_account(client, db_session):
     """Bug (c): Google linking an unverified password account must kill password login."""
     email = "pre-hijack@example.com"
-    old_password = "password1"
+    old_password = "Password1!"
 
     user = User(
         email=email,
@@ -144,7 +156,10 @@ def test_google_link_invalidates_password_on_unverified_account(client, db_sessi
         )
 
     assert resp.status_code in (302, 307)
-    assert "/dashboard" in resp.headers.get("location", "")
+    assert resp.headers.get("location", "").endswith("/set-password")
+    assert resp.cookies.get("password_setup")
+    assert not resp.cookies.get("access_token")
+    assert not resp.cookies.get("refresh_token")
 
     db_session.refresh(user)
     assert user.password_hash is None

@@ -23,7 +23,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.email import (
     build_email_verification_email,
-    build_google_only_reset_email,
+    build_google_password_setup_email,
     build_password_reset_email,
     send_email,
 )
@@ -36,6 +36,8 @@ from app.core.rate_limit import (
     register_limit,
     resend_verification_limit,
     reset_password_limit,
+    set_password_limit,
+    set_password_pending_limit,
     update_me_limit,
 )
 from app.core.security import (
@@ -43,7 +45,6 @@ from app.core.security import (
     create_access_token,
     create_email_verification_token,
     create_google_signup_token,
-    create_password_reset_token,
     create_refresh_token,
     decode_token,
     hash_password,
@@ -57,11 +58,25 @@ from app.Dtos.auth import (
     RegisterRequest,
     ResendVerificationRequest,
     ResetPasswordRequest,
+    SetPasswordRequest,
     UpdateMeRequest,
     VerifyEmailRequest,
 )
 from app.Dtos.user import UserOut
+from app.models.auth import UserAuthProvider
 from app.models.user import Role, User, UserStatus
+from app.services.auth_tokens import (
+    TOKEN_TYPE_PASSWORD_RESET,
+    TOKEN_TYPE_PASSWORD_SETUP,
+    consume_auth_token,
+    issue_auth_token,
+    peek_valid_auth_token,
+)
+from app.services.google_oauth import (
+    GoogleIdentityError,
+    verify_google_id_token,
+    verify_google_userinfo,
+)
 from app.utils.name_validator import validate_full_name
 
 logger = logging.getLogger(__name__)
@@ -73,10 +88,50 @@ ACCESS_MAX_AGE = settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
 REFRESH_MAX_AGE = settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60
 OAUTH_STATE_COOKIE = "oauth_state"
 GOOGLE_SIGNUP_COOKIE = "google_signup"
+PASSWORD_SETUP_COOKIE = "password_setup"
 GOOGLE_SIGNUP_MAX_AGE = settings.GOOGLE_SIGNUP_EXPIRE_MINUTES * 60
+PASSWORD_SETUP_MAX_AGE = settings.PASSWORD_SETUP_EXPIRE_MINUTES * 60
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo"
+
+
+def _get_auth_provider(
+    db: Session, user_id: uuid.UUID, provider: str
+) -> UserAuthProvider | None:
+    return db.scalar(
+        select(UserAuthProvider).where(
+            UserAuthProvider.user_id == user_id,
+            UserAuthProvider.provider == provider,
+        )
+    )
+
+
+def _has_google_identity(db: Session, user: User) -> bool:
+    if user.auth_provider == "google":
+        return True
+    return _get_auth_provider(db, user.id, "google") is not None
+
+
+def _ensure_auth_provider(
+    db: Session,
+    *,
+    user_id: uuid.UUID,
+    provider: str,
+    provider_user_id: str | None,
+) -> UserAuthProvider:
+    existing = _get_auth_provider(db, user_id, provider)
+    if existing is not None:
+        if existing.provider_user_id is None and provider_user_id is not None:
+            existing.provider_user_id = provider_user_id
+        return existing
+    link = UserAuthProvider(
+        user_id=user_id,
+        provider=provider,
+        provider_user_id=provider_user_id,
+    )
+    db.add(link)
+    return link
 
 
 def _set_auth_cookies(response: Response, *, access_token: str, refresh_token: str) -> None:
@@ -167,6 +222,13 @@ def register(
         full_name=data.full_name,
     )
     db.add(user)
+    db.flush()
+    _ensure_auth_provider(
+        db,
+        user_id=user.id,
+        provider="local",
+        provider_user_id=str(user.id),
+    )
     try:
         db.commit()
     except IntegrityError:
@@ -233,7 +295,11 @@ def login(
 ):
     user = db.scalar(select(User).where(User.email == data.email))
 
-    if user is not None and user.password_hash is None and user.auth_provider == "google":
+    if (
+        user is not None
+        and user.password_hash is None
+        and _has_google_identity(db, user)
+    ):
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
             "This account uses Google Sign-In. Continue with Google instead.",
@@ -275,6 +341,7 @@ def refresh(request: Request, response: Response, db: Session = Depends(get_db))
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(response: Response):
     _clear_auth_cookies(response)
+    response.delete_cookie(PASSWORD_SETUP_COOKIE, path="/")
 
 
 @router.get("/me", response_model=UserOut)
@@ -295,23 +362,26 @@ def forgot_password(
     if user is None or user.status == UserStatus.suspended:
         return
 
-    if user.password_hash is None and user.auth_provider == "google":
-        subject, text, html = build_google_only_reset_email()
-        background_tasks.add_task(
-            _safe_send_email,
-            to=user.email,
-            subject=subject,
-            body=text,
-            html=html,
-        )
-        return
-
-    token = create_password_reset_token(user.id, token_version=user.token_version)
-    reset_url = f"{settings.FRONTEND_URL.rstrip('/')}/reset-password?token={token}"
-    subject, text, html = build_password_reset_email(
-        reset_url=reset_url,
-        expire_minutes=settings.PASSWORD_RESET_EXPIRE_MINUTES,
+    _, raw_token = issue_auth_token(
+        db,
+        user_id=user.id,
+        token_type=TOKEN_TYPE_PASSWORD_RESET,
+        expires_minutes=settings.PASSWORD_RESET_EXPIRE_MINUTES,
+        invalidate_existing=True,
     )
+    db.commit()
+
+    reset_url = f"{settings.FRONTEND_URL.rstrip('/')}/reset-password?token={raw_token}"
+    if user.password_hash is None and _has_google_identity(db, user):
+        subject, text, html = build_google_password_setup_email(
+            reset_url=reset_url,
+            expire_minutes=settings.PASSWORD_RESET_EXPIRE_MINUTES,
+        )
+    else:
+        subject, text, html = build_password_reset_email(
+            reset_url=reset_url,
+            expire_minutes=settings.PASSWORD_RESET_EXPIRE_MINUTES,
+        )
     background_tasks.add_task(
         _safe_send_email,
         to=user.email,
@@ -328,21 +398,29 @@ def reset_password(
     data: ResetPasswordRequest,
     db: Session = Depends(get_db),
 ):
-    try:
-        payload = decode_token(data.token, expected_type="password_reset")
-    except TokenError as e:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e))
-
-    user = db.get(User, uuid.UUID(payload["sub"]))
-    if user is None or user.status == UserStatus.suspended:
+    record = consume_auth_token(
+        db,
+        raw_token=data.token,
+        token_type=TOKEN_TYPE_PASSWORD_RESET,
+        invalidate_other=True,
+    )
+    if record is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid or expired reset link")
-    if not token_version_ok(payload, user.token_version):
+
+    user = db.get(User, record.user_id)
+    if user is None or user.status == UserStatus.suspended:
+        db.rollback()
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid or expired reset link")
 
     user.password_hash = hash_password(data.password)
     user.token_version = user.token_version + 1
-    if user.auth_provider == "google":
-        user.auth_provider = "local"
+    _ensure_auth_provider(
+        db,
+        user_id=user.id,
+        provider="local",
+        provider_user_id=str(user.id),
+    )
+    # Preserve Google identity link and auth_provider marker so Google login still works.
     db.commit()
 
 
@@ -417,35 +495,66 @@ def google_callback(
             )
             token_res.raise_for_status()
             tokens = token_res.json()
-            access = tokens.get("access_token")
-            if not access:
-                raise ValueError("No access_token from Google")
-
-            info_res = client.get(
-                GOOGLE_USERINFO_URL,
-                headers={"Authorization": f"Bearer {access}"},
-            )
-            info_res.raise_for_status()
-            info = info_res.json()
-    
+            id_token = tokens.get("id_token")
+            if isinstance(id_token, str) and id_token.strip():
+                identity = verify_google_id_token(
+                    client,
+                    id_token.strip(),
+                    expected_client_id=settings.GOOGLE_CLIENT_ID,
+                )
+            else:
+                access = tokens.get("access_token")
+                if not access:
+                    raise GoogleIdentityError("google_exchange", "No access_token from Google")
+                info_res = client.get(
+                    GOOGLE_USERINFO_URL,
+                    headers={"Authorization": f"Bearer {access}"},
+                )
+                info_res.raise_for_status()
+                identity = verify_google_userinfo(info_res.json())
+    except GoogleIdentityError as exc:
+        return RedirectResponse(url=f"{frontend}/login?error={exc.code}", status_code=302)
     except (httpx.HTTPError, ValueError):
         return RedirectResponse(url=f"{frontend}/login?error=google_exchange", status_code=302)
 
-    email = (info.get("email") or "").strip().lower()
-    if not email or not info.get("email_verified", False):
-        return RedirectResponse(url=f"{frontend}/login?error=google_email", status_code=302)
+    email = identity.email
+    google_sub = identity.sub
 
-    user = db.scalar(select(User).where(User.email == email))
-    if user is None:
-        google_sub = str(info.get("sub") or "").strip()
-        if not google_sub:
+    # Check existing Google identity link first (prevents account takeover / collisions).
+    sub_link = db.scalar(
+        select(UserAuthProvider).where(
+            UserAuthProvider.provider == "google",
+            UserAuthProvider.provider_user_id == google_sub,
+        )
+    )
+    email_user = db.scalar(select(User).where(User.email == email))
+
+    if sub_link is not None:
+        # Situation 4: same Google sub must not conflict with another user's email.
+        if email_user is not None and email_user.id != sub_link.user_id:
             return RedirectResponse(
-                url=f"{frontend}/login?error=google_email", status_code=302
+                url=f"{frontend}/login?error=google_conflict", status_code=302
             )
+        user = db.get(User, sub_link.user_id)
+    else:
+        user = email_user
+        if user is not None:
+            # Situation 5: existing user already linked to a different Google sub.
+            existing_google = _get_auth_provider(db, user.id, "google")
+            if (
+                existing_google is not None
+                and existing_google.provider_user_id is not None
+                and existing_google.provider_user_id != google_sub
+            ):
+                return RedirectResponse(
+                    url=f"{frontend}/login?error=google_conflict", status_code=302
+                )
+
+    if user is None:
         signup_token = create_google_signup_token(
             google_sub=google_sub,
             email=email,
-            name=(info.get("name") or "").strip(),
+            name=identity.name,
             email_verified=True,
         )
         response = RedirectResponse(
@@ -467,32 +576,162 @@ def google_callback(
         return RedirectResponse(
             url=f"{frontend}/login?error=account_suspended", status_code=302
         )
-    # Unverified password account + Google link: invalidate password & sessions
-    # so an attacker who registered first cannot keep the old password.
-    if not user.email_verified and user.password_hash is not None:
+
+    # Situation 1: unverified local account claimed by verified Google identity.
+    # Clear old password, bump token_version (kill existing sessions), link Google,
+    # and require a restricted single-use password setup step before full session.
+    needs_password_setup = not user.email_verified and user.password_hash is not None
+    if needs_password_setup:
         user.password_hash = None
         user.token_version = user.token_version + 1
         user.auth_provider = "google"
         user.email_verified = True
+        raw_setup_token = issue_auth_token(
+            db,
+            user_id=user.id,
+            token_type=TOKEN_TYPE_PASSWORD_SETUP,
+            expires_minutes=settings.PASSWORD_SETUP_EXPIRE_MINUTES,
+            invalidate_existing=True,
+        )[1]
     else:
+        # Situation 2 (verified local + Google) or existing Google user:
+        # Preserve existing password_hash and local provider link.
         user.email_verified = True
         if user.auth_provider == "local" and user.password_hash is None:
             user.auth_provider = "google"
+        raw_setup_token = None
+
+    _ensure_auth_provider(
+        db,
+        user_id=user.id,
+        provider="google",
+        provider_user_id=google_sub,
+    )
+
     # Backfill full_name from Google if the user has never set one
-    if user.full_name is None:
-        google_name = (info.get("name") or "").strip()
-        if google_name:
-            try:
-                user.full_name = validate_full_name(google_name)
-            except ValueError:
-                pass
-    db.commit()
+    if user.full_name is None and identity.name:
+        try:
+            user.full_name = validate_full_name(identity.name)
+        except ValueError:
+            pass
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return RedirectResponse(
+            url=f"{frontend}/login?error=google_conflict", status_code=302
+        )
     db.refresh(user)
+
+    if needs_password_setup and raw_setup_token is not None:
+        response = RedirectResponse(url=f"{frontend}/set-password", status_code=302)
+        _clear_auth_cookies(response)
+        response.set_cookie(
+            key=PASSWORD_SETUP_COOKIE,
+            value=raw_setup_token,
+            max_age=PASSWORD_SETUP_MAX_AGE,
+            httponly=True,
+            secure=COOKIE_SECURE,
+            samesite="lax",
+            path="/",
+        )
+        response.delete_cookie(OAUTH_STATE_COOKIE, path="/")
+        return response
 
     response = RedirectResponse(url=f"{frontend}/dashboard?loggedIn=1", status_code=302)
     _issue_session(response, user)
     response.delete_cookie(OAUTH_STATE_COOKIE, path="/")
+    response.delete_cookie(PASSWORD_SETUP_COOKIE, path="/")
     return response
+
+
+@router.get("/set-password/pending")
+@limiter.limit(set_password_pending_limit)
+def set_password_pending(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Validate the restricted password_setup cookie without exposing email or tokens."""
+    raw = request.cookies.get(PASSWORD_SETUP_COOKIE)
+    if not raw:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "Password setup session is missing or expired",
+        )
+    record = peek_valid_auth_token(
+        db,
+        raw_token=raw,
+        token_type=TOKEN_TYPE_PASSWORD_SETUP,
+    )
+    if record is None:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Password setup session is invalid or expired",
+        )
+    user = db.get(User, record.user_id)
+    if user is None or user.status == UserStatus.suspended:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Password setup session is invalid or expired",
+        )
+    return {"pending": True, "full_name": user.full_name}
+
+
+@router.post("/set-password", response_model=UserOut)
+@limiter.limit(set_password_limit)
+def set_password_after_google(
+    request: Request,
+    response: Response,
+    data: SetPasswordRequest,
+    db: Session = Depends(get_db),
+):
+    """Complete mandatory password setup after Google claimed an unverified local account."""
+    raw = request.cookies.get(PASSWORD_SETUP_COOKIE)
+    if not raw:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "Password setup session is missing or expired",
+        )
+
+    record = consume_auth_token(
+        db,
+        raw_token=raw,
+        token_type=TOKEN_TYPE_PASSWORD_SETUP,
+        invalidate_other=True,
+    )
+    if record is None:
+        response.delete_cookie(PASSWORD_SETUP_COOKIE, path="/")
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Password setup session is invalid or expired",
+        )
+
+    user = db.get(User, record.user_id)
+    if user is None or user.status == UserStatus.suspended:
+        db.rollback()
+        response.delete_cookie(PASSWORD_SETUP_COOKIE, path="/")
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Password setup session is invalid or expired",
+        )
+
+    user.password_hash = hash_password(data.password)
+    user.token_version = user.token_version + 1
+    user.email_verified = True
+    _ensure_auth_provider(
+        db,
+        user_id=user.id,
+        provider="local",
+        provider_user_id=str(user.id),
+    )
+    # Google identity remains linked and auth_provider stays intact.
+    db.commit()
+    db.refresh(user)
+
+    response.delete_cookie(PASSWORD_SETUP_COOKIE, path="/")
+    _issue_session(response, user)
+    return user
 
 
 @router.post(
@@ -538,7 +777,13 @@ def google_complete(
 
     normalized = email.strip().lower()
     existing = db.scalar(select(User).where(User.email == normalized))
-    if existing is not None:
+    existing_sub = db.scalar(
+        select(UserAuthProvider).where(
+            UserAuthProvider.provider == "google",
+            UserAuthProvider.provider_user_id == google_sub,
+        )
+    )
+    if existing is not None or existing_sub is not None:
         response.delete_cookie(GOOGLE_SIGNUP_COOKIE, path="/")
         raise HTTPException(
             status.HTTP_409_CONFLICT,
@@ -575,6 +820,13 @@ def google_complete(
         full_name=resolved_name,
     )
     db.add(user)
+    db.flush()
+    _ensure_auth_provider(
+        db,
+        user_id=user.id,
+        provider="google",
+        provider_user_id=google_sub,
+    )
     try:
         db.commit()
     except IntegrityError:

@@ -25,6 +25,7 @@ export type User = {
   role: Role;
   status: UserStatus;
   email_verified: boolean;
+  has_password?: boolean;
   approved_at: string | null;
   created_at: string;
 };
@@ -276,6 +277,22 @@ export async function getGooglePending(): Promise<{ full_name: string | null }> 
   } catch {
     return { full_name: null };
   }
+}
+
+export async function getSetPasswordPending(): Promise<{
+  pending: boolean;
+  full_name: string | null;
+}> {
+  return request<{ pending: boolean; full_name: string | null }>(
+    "/auth/set-password/pending"
+  );
+}
+
+export async function setPasswordAfterGoogle(password: string): Promise<User> {
+  return request<User>("/auth/set-password", {
+    method: "POST",
+    body: JSON.stringify({ password }),
+  });
 }
 
 export async function updateMe(payload: { full_name: string }): Promise<User> {

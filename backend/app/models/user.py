@@ -59,3 +59,7 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+    @property
+    def has_password(self) -> bool:
+        return self.password_hash is not None
