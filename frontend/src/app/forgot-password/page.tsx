@@ -3,13 +3,18 @@
 import Link from "next/link";
 import { FormEvent, useState } from "react";
 import AuthCard, { buttonClass, inputClass } from "@/components/AuthCard";
+import { useAuth } from "@/components/AuthProvider";
 import { forgotPassword } from "@/lib/api";
 
 export default function ForgotPasswordPage() {
-  const [email, setEmail] = useState("");
+  const { user } = useAuth();
+  const isSignedIn = Boolean(user?.email);
+  const [emailInput, setEmailInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  const email = isSignedIn ? (user?.email ?? "") : emailInput;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -28,7 +33,7 @@ export default function ForgotPasswordPage() {
   return (
     <AuthCard
       title="Forgot password"
-      subtitle="Enter your email and we will send a reset link if an account exists."
+      subtitle="Enter your email and we will send a password reset or setup link if an account exists."
     >
       {done ? (
         <div className="space-y-4">
@@ -48,10 +53,18 @@ export default function ForgotPasswordPage() {
               type="email"
               required
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className={inputClass}
+              readOnly={isSignedIn}
+              onChange={(e) => {
+                if (!isSignedIn) setEmailInput(e.target.value);
+              }}
+              className={`${inputClass}${isSignedIn ? " cursor-not-allowed bg-muted/50 text-muted-foreground hover:border-border focus:border-border focus:ring-0" : ""}`}
               autoComplete="email"
             />
+            {isSignedIn && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Using your signed-in account email.
+              </p>
+            )}
           </div>
           {error && <p className="text-sm text-destructive">{error}</p>}
           <button type="submit" disabled={loading} className={buttonClass}>

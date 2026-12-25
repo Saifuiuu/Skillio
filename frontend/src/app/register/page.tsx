@@ -7,6 +7,7 @@ import AuthCard, { buttonClass, inputClass } from "@/components/AuthCard";
 import BrandName from "@/components/BrandName";
 import GoogleSignInButton from "@/components/GoogleSignInButton";
 import PasswordInput from "@/components/PasswordInput";
+import PasswordStrengthPanel, { isPasswordComplete } from "@/components/PasswordStrengthPanel";
 import { useAuth } from "@/components/AuthProvider";
 import { login, register } from "@/lib/api";
 
@@ -37,6 +38,7 @@ export default function RegisterPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [done, setDone] = useState(false);
+  const passwordValid = isPasswordComplete(password);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -47,8 +49,8 @@ export default function RegisterPage() {
       setError(nameError);
       return;
     }
-    if (password.length < 8) {
-      setError("Password must be at least 8 characters");
+    if (!passwordValid) {
+      setError("Please meet all password requirements.");
       return;
     }
     setLoading(true);
@@ -182,10 +184,10 @@ export default function RegisterPage() {
               autoComplete="new-password"
               minLength={8}
             />
-            <p className="mt-1 text-xs text-muted-foreground">At least 8 characters.</p>
+            <PasswordStrengthPanel password={password} />
           </div>
           {error && <p className="text-sm text-destructive">{error}</p>}
-          <button type="submit" disabled={loading} className={buttonClass}>
+          <button type="submit" disabled={loading || !passwordValid} className={buttonClass}>
             {loading ? "Creating account..." : "Create account"}
           </button>
         </form>

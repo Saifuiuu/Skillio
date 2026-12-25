@@ -60,13 +60,13 @@ def test_login_limit_then_429(client, enable_rate_limiting):
     for _ in range(limit):
         res = client.post(
             "/auth/login",
-            json={"email": "nouser@example.com", "password": "password1"},
+            json={"email": "nouser@example.com", "password": "Password1!"},
         )
         assert res.status_code == 401
 
     blocked = client.post(
         "/auth/login",
-        json={"email": "nouser@example.com", "password": "password1"},
+        json={"email": "nouser@example.com", "password": "Password1!"},
     )
     assert blocked.status_code == 429
     assert _has_retry_after(blocked)
@@ -79,7 +79,7 @@ def test_register_limit_then_429(client, enable_rate_limiting):
             "/auth/register",
             json={
                 "email": f"rl-reg-{i}@example.com",
-                "password": "password1",
+                "password": "Password1!",
                 "role": "candidate",
                 "full_name": "Test User",
             },
@@ -90,7 +90,7 @@ def test_register_limit_then_429(client, enable_rate_limiting):
         "/auth/register",
         json={
             "email": "rl-reg-overflow@example.com",
-            "password": "password1",
+            "password": "Password1!",
             "role": "candidate",
             "full_name": "Test User",
         },
@@ -104,13 +104,13 @@ def test_reset_password_limit_then_429(client, enable_rate_limiting):
     for _ in range(limit):
         res = client.post(
             "/auth/reset-password",
-            json={"token": "not-a-valid-jwt-token", "password": "password1"},
+            json={"token": "not-a-valid-jwt-token", "password": "Password1!"},
         )
         assert res.status_code == 400
 
     blocked = client.post(
         "/auth/reset-password",
-        json={"token": "not-a-valid-jwt-token", "password": "password1"},
+        json={"token": "not-a-valid-jwt-token", "password": "Password1!"},
     )
     assert blocked.status_code == 429
     assert _has_retry_after(blocked)

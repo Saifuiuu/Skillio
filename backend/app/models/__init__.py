@@ -6,6 +6,7 @@ from app.models.aggregation import (
     AggregationSourceRecord,
 )
 from app.models.application import Application, ApplicationStatus
+from app.models.auth import AuthToken, UserAuthProvider
 from app.models.job import (
     Job,
     JobCategory,
@@ -26,6 +27,7 @@ __all__ = [
     "AggregationSourceRecord",
     "Application",
     "ApplicationStatus",
+    "AuthToken",
     "CandidateProfile",
     "EmployerProfile",
     "ExtractionStatus",
@@ -39,6 +41,7 @@ __all__ = [
     "ResumeStatus",
     "Role",
     "User",
+    "UserAuthProvider",
     "UserStatus",
     "WorkMode",
 ]

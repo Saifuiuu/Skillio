@@ -1,3 +1,4 @@
+import re
 from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
@@ -20,6 +21,14 @@ class _EmailModel(BaseModel):
 def _validate_password(v: str) -> str:
     if len(v.encode("utf-8")) > 72:
         raise ValueError("Password must be at most 72 bytes")
+    if not re.search(r"[A-Z]", v):
+        raise ValueError("Password must include at least one uppercase letter")
+    if not re.search(r"[a-z]", v):
+        raise ValueError("Password must include at least one lowercase letter")
+    if not re.search(r"\d", v):
+        raise ValueError("Password must include at least one number")
+    if not re.search(r"[^A-Za-z0-9]", v):
+        raise ValueError("Password must include at least one symbol")
     return v
 
 
@@ -61,6 +70,16 @@ class VerifyEmailRequest(BaseModel):
 class ResetPasswordRequest(BaseModel):
     token: str = Field(min_length=10)
     # min 8 characters; max 72 chars + byte check for bcrypt's 72-byte limit
+    password: str = Field(min_length=8, max_length=72)
+
+    @field_validator("password")
+    @classmethod
+    def fits_bcrypt_limit(cls, v: str) -> str:
+        return _validate_password(v)
+
+
+class SetPasswordRequest(BaseModel):
+    # Reuses the exact same platform password policy (8-72 chars, <=72 UTF-8 bytes).
     password: str = Field(min_length=8, max_length=72)
 
     @field_validator("password")

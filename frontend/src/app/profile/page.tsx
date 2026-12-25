@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { inputClass } from "@/components/AuthCard";
@@ -140,6 +141,23 @@ export default function CandidateProfilePage() {
             </div>
             <Button type="submit" variant="brand" loading={saving}>Save profile</Button>
           </form>
+        )}
+        {user.has_password === false && (
+          <section className="rounded-3xl border border-border bg-card p-6">
+            <h2 className="text-base font-semibold text-foreground">Set a Skillio password</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Your account currently signs in with Google. You can optionally create a password
+              to sign in with email and password as well. Your Google sign-in stays active.
+            </p>
+            <div className="mt-4">
+              <Link
+                href="/forgot-password"
+                className="inline-flex rounded-full border border-border px-4 py-2 text-sm font-medium text-foreground transition-colors hover:border-foreground/40"
+              >
+                Send password setup link
+              </Link>
+            </div>
+          </section>
         )}
       </div>
     </DashboardShell>

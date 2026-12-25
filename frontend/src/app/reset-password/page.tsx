@@ -5,17 +5,22 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useState } from "react";
 import AuthCard, { buttonClass } from "@/components/AuthCard";
 import PasswordInput from "@/components/PasswordInput";
+import PasswordStrengthPanel, { isPasswordComplete } from "@/components/PasswordStrengthPanel";
+import { useToast } from "@/components/ToastProvider";
 import { resetPassword } from "@/lib/api";
 
 function ResetPasswordForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { toast } = useToast();
   const token = searchParams.get("token") ?? "";
 
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const passwordValid = isPasswordComplete(password);
+  const passwordsMatch = confirm.length > 0 && password === confirm;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -25,8 +30,8 @@ function ResetPasswordForm() {
       setError("Reset link is missing or invalid.");
       return;
     }
-    if (password.length < 8) {
-      setError("Password must be at least 8 characters");
+    if (!passwordValid) {
+      setError("Please meet all password requirements.");
       return;
     }
     if (password !== confirm) {
@@ -37,6 +42,7 @@ function ResetPasswordForm() {
     setLoading(true);
     try {
       await resetPassword(token, password);
+      toast.success("Password updated. You can now sign in.");
       router.replace("/login");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Reset failed");
@@ -67,6 +73,7 @@ function ResetPasswordForm() {
             autoComplete="new-password"
             minLength={8}
           />
+          <PasswordStrengthPanel password={password} />
         </div>
         <div>
           <label className="mb-1 block text-sm font-medium">Confirm password</label>
@@ -77,9 +84,24 @@ function ResetPasswordForm() {
             autoComplete="new-password"
             minLength={8}
           />
+          {confirm.length > 0 && (
+            <p
+              className={`mt-1 text-xs ${
+                passwordsMatch
+                  ? "text-emerald-600 dark:text-emerald-400"
+                  : "text-destructive"
+              }`}
+            >
+              {passwordsMatch ? "Passwords match" : "Passwords do not match"}
+            </p>
+          )}
         </div>
         {error && <p className="text-sm text-destructive">{error}</p>}
-        <button type="submit" disabled={loading} className={buttonClass}>
+        <button
+          type="submit"
+          disabled={loading || !passwordValid || !passwordsMatch}
+          className={buttonClass}
+        >
           {loading ? "Updating..." : "Update password"}
         </button>
       </form>

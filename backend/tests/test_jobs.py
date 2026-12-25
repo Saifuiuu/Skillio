@@ -7,7 +7,7 @@ from app.models.user import Role, User, UserStatus
 def _register(
     client,
     email: str,
-    password: str = "password1",
+    password: str = "Password1!",
     role: str = "candidate",
     full_name: str = "Test User",
 ):
@@ -22,7 +22,7 @@ def _register(
     )
 
 
-def _login(client, email: str, password: str = "password1"):
+def _login(client, email: str, password: str = "Password1!"):
     return client.post("/auth/login", json={"email": email, "password": password})
 
 
@@ -30,7 +30,7 @@ def _make_employer(
     db_session,
     *,
     email: str = "employer@example.com",
-    password: str = "password1",
+    password: str = "Password1!",
     email_verified: bool = True,
     status: UserStatus = UserStatus.active,
 ):

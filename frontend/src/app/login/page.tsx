@@ -17,6 +17,8 @@ const GOOGLE_ERRORS: Record<string, string> = {
   google_exchange: "Could not complete Google sign-in. Try again.",
   google_email: "Google did not provide a verified email.",
   google_create: "Could not create your account from Google.",
+  google_conflict:
+    "This Google account could not be linked because it conflicts with an existing account.",
   account_suspended: "This account is suspended.",
 };
 

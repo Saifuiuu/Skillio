@@ -1,4 +1,5 @@
 import logging
+import re
 import smtplib
 from email.message import EmailMessage
 from html import escape
@@ -6,6 +7,12 @@ from html import escape
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+
+_TOKEN_QUERY_RE = re.compile(r"(token=)[^&\s\"'<>]+", re.IGNORECASE)
+
+
+def _redact_tokens(text: str) -> str:
+    return _TOKEN_QUERY_RE.sub(r"\1[REDACTED]", text)
 
 
 def _bulletproof_button(*, href: str, label: str) -> str:
@@ -119,6 +126,55 @@ def build_email_verification_email(
     return subject, text, html
 
 
+def build_google_password_setup_email(
+    *, reset_url: str, expire_minutes: int
+) -> tuple[str, str, str]:
+    subject = "Set a password for your Skillio account"
+    text = (
+        "You requested a password reset for your Skillio account.\n\n"
+        "This account currently signs in with Google. You can also set a Skillio password "
+        "using the link below (your Google sign-in will continue to work).\n\n"
+        f"Open this link to set a password (expires in {expire_minutes} minutes):\n\n"
+        f"{reset_url}\n\n"
+        "If you did not request this, you can ignore this email.\n"
+    )
+    button = _bulletproof_button(href=reset_url, label="Set password")
+    html = f"""\
+<!DOCTYPE html>
+<html>
+<body style="margin:0;padding:0;background:#FAFAF9;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#FAFAF9;">
+    <tr>
+      <td align="center" style="padding:32px 16px;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
+               style="max-width:520px;background:#ffffff;border:1px solid #e2e8f0;padding:32px;
+                      font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
+          <tr><td style="font-size:22px;font-weight:bold;color:#1E3A5F;">Skillio</td></tr>
+          <tr><td style="padding-top:20px;font-size:16px;line-height:1.5;">
+            Set a Skillio password for your account.
+          </td></tr>
+          <tr><td style="padding-top:8px;font-size:14px;line-height:1.5;color:#475569;">
+            This account currently signs in with Google. Creating a password lets you sign in
+            with either email and password or Google. This link expires in {expire_minutes} minutes.
+          </td></tr>
+          <tr><td>{button}</td></tr>
+          <tr><td style="font-size:12px;line-height:1.5;color:#64748b;word-break:break-all;">
+            If the button does not work, copy and paste this URL into your browser:<br/>
+            {escape(reset_url)}
+          </td></tr>
+          <tr><td style="padding-top:24px;font-size:12px;color:#64748b;">
+            If you did not request this, you can ignore this email.
+          </td></tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+"""
+    return subject, text, html
+
+
 def build_google_only_reset_email() -> tuple[str, str, str]:
     subject = "Skillio password reset"
     text = (
@@ -156,11 +212,10 @@ def send_email(*, to: str, subject: str, body: str, html: str | None = None) -> 
     """Send multipart email via SMTP when configured; otherwise log for local dev."""
     if not settings.SMTP_HOST:
         logger.warning(
-            "SMTP not configured — email for %s:\n%s\n%s\n%s",
+            "SMTP not configured — email for %s:\n%s\n%s",
             to,
             subject,
-            body,
-            html or "",
+            _redact_tokens(body),
         )
         print(f"\n=== EMAIL (dev fallback) → {to} ===\n{subject}\n{body}\n=== END EMAIL ===\n")
         return

@@ -10,14 +10,14 @@ from app.core.security import create_access_token, create_refresh_token, hash_pa
 from app.models.user import Role, User, UserStatus
 
 
-def _register(client, email: str, password: str = "password1", role: str = "candidate", full_name: str = "Test User"):
+def _register(client, email: str, password: str = "Password1!", role: str = "candidate", full_name: str = "Test User"):
     return client.post(
         "/auth/register",
         json={"email": email, "password": password, "role": role, "full_name": full_name},
     )
 
 
-def _login(client, email: str, password: str = "password1"):
+def _login(client, email: str, password: str = "Password1!"):
     return client.post("/auth/login", json={"email": email, "password": password})
 
 
@@ -43,7 +43,7 @@ def test_register_duplicate_email_409(client):
 def test_register_admin_role_422(client):
     res = client.post(
         "/auth/register",
-        json={"email": "a@example.com", "password": "password1", "role": "admin", "full_name": "Test User"},
+        json={"email": "a@example.com", "password": "Password1!", "role": "admin", "full_name": "Test User"},
     )
     assert res.status_code == 422
 
@@ -73,7 +73,7 @@ def test_register_password_over_72_bytes_422(client):
 def test_register_invalid_email_422(client):
     res = client.post(
         "/auth/register",
-        json={"email": "not-an-email", "password": "password1", "role": "candidate", "full_name": "Test User"},
+        json={"email": "not-an-email", "password": "Password1!", "role": "candidate", "full_name": "Test User"},
     )
     assert res.status_code == 422
 
@@ -92,7 +92,7 @@ def test_register_candidate_active_employer_interviewer_pending(client, db_sessi
 
 
 def test_register_stores_hashed_password_not_plain(client, db_session):
-    password = "password1"
+    password = "Password1!"
     assert _register(client, "hash@example.com", password=password).status_code == 201
     user = db_session.scalar(select(User).where(User.email == "hash@example.com"))
     assert user is not None
@@ -133,7 +133,7 @@ def test_login_wrong_password_401(client):
 
 
 def test_login_unknown_email_401_same_message(client):
-    res = _login(client, "missing@example.com", password="password1")
+    res = _login(client, "missing@example.com", password="Password1!")
     assert res.status_code == 401
     assert res.json()["detail"] == "Invalid email or password"
 
@@ -281,7 +281,7 @@ def test_admin_ping_allowed_role_200(client, db_session):
     email = "admin@example.com"
     user = User(
         email=email,
-        password_hash=hash_password("password1"),
+        password_hash=hash_password("Password1!"),
         role=Role.admin,
         status=UserStatus.active,
         auth_provider="local",
@@ -316,7 +316,7 @@ def test_admin_ping_no_cookie_401(client):
 def test_register_missing_full_name_422(client):
     res = client.post(
         "/auth/register",
-        json={"email": "nofullname@example.com", "password": "password1", "role": "candidate"},
+        json={"email": "nofullname@example.com", "password": "Password1!", "role": "candidate"},
     )
     assert res.status_code == 422
 
@@ -324,7 +324,7 @@ def test_register_missing_full_name_422(client):
 def test_register_empty_full_name_422(client):
     res = client.post(
         "/auth/register",
-        json={"email": "empty@example.com", "password": "password1", "role": "candidate", "full_name": ""},
+        json={"email": "empty@example.com", "password": "Password1!", "role": "candidate", "full_name": ""},
     )
     assert res.status_code == 422
 
@@ -332,7 +332,7 @@ def test_register_empty_full_name_422(client):
 def test_register_one_char_name_422(client):
     res = client.post(
         "/auth/register",
-        json={"email": "one@example.com", "password": "password1", "role": "candidate", "full_name": "A"},
+        json={"email": "one@example.com", "password": "Password1!", "role": "candidate", "full_name": "A"},
     )
     assert res.status_code == 422
 
@@ -340,7 +340,7 @@ def test_register_one_char_name_422(client):
 def test_register_newline_in_name_422(client):
     res = client.post(
         "/auth/register",
-        json={"email": "nl@example.com", "password": "password1", "role": "candidate", "full_name": "Bad\nName"},
+        json={"email": "nl@example.com", "password": "Password1!", "role": "candidate", "full_name": "Bad\nName"},
     )
     assert res.status_code == 422
 
@@ -348,7 +348,7 @@ def test_register_newline_in_name_422(client):
 def test_register_html_in_name_422(client):
     res = client.post(
         "/auth/register",
-        json={"email": "html@example.com", "password": "password1", "role": "candidate", "full_name": "<script>"},
+        json={"email": "html@example.com", "password": "Password1!", "role": "candidate", "full_name": "<script>"},
     )
     assert res.status_code == 422
 
@@ -365,7 +365,7 @@ def test_register_valid_name_saved(client, db_session):
 def test_register_unicode_name_accepted(client):
     res = client.post(
         "/auth/register",
-        json={"email": "urdu@example.com", "password": "password1", "role": "candidate", "full_name": "علی احمد"},
+        json={"email": "urdu@example.com", "password": "Password1!", "role": "candidate", "full_name": "علی احمد"},
     )
     assert res.status_code == 201
     assert res.json()["full_name"] == "علی احمد"
@@ -374,7 +374,7 @@ def test_register_unicode_name_accepted(client):
 def test_register_name_whitespace_collapsed(client, db_session):
     res = client.post(
         "/auth/register",
-        json={"email": "ws@example.com", "password": "password1", "role": "candidate", "full_name": "  John   Doe  "},
+        json={"email": "ws@example.com", "password": "Password1!", "role": "candidate", "full_name": "  John   Doe  "},
     )
     assert res.status_code == 201
     user = db_session.scalar(select(User).where(User.email == "ws@example.com"))
