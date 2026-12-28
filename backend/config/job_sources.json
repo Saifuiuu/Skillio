@@ -44,7 +44,7 @@
       "name": "Arbisoft",
       "enabled": false,
       "needs_config": true,
-      "auto_enable_on_resolve": true,
+      "auto_enable_on_resolve": false,
       "career_urls": [
         "https://arbisoft.hirestream.io/careers/jobs/"
       ],
@@ -65,9 +65,9 @@
     },
     {
       "name": "10Pearls",
-      "enabled": false,
+      "enabled": true,
       "needs_config": true,
-      "auto_enable_on_resolve": true,
+      "auto_enable_on_resolve": false,
       "career_urls": [
         "https://10pearls.com/karachi-job-openings/"
       ],
@@ -89,7 +89,7 @@
       "name": "Contour Software",
       "enabled": true,
       "needs_config": false,
-      "auto_enable_on_resolve": true,
+      "auto_enable_on_resolve": false,
       "career_urls": [
         "https://contour-software.com/jobs/"
       ],
