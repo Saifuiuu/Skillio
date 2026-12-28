@@ -25,6 +25,7 @@ from app.models.job import (
 )
 from app.models.resume import ExtractionStatus, ParseStatus, Resume, ResumeStatus
 from app.models.user import Role, User, UserStatus
+from app.services.skill_extractor import extract_skills_from_text
 
 _ENDPOINTS = (
     "/admin/analytics/overview",
@@ -714,3 +715,185 @@ def test_skills_ordering_keeps_oversupplied_before_limit(client, db_session):
     assert body["items"][2]["supply"] == 3
     assert body["items"][2]["demand"] == 0
     assert body["items"][2]["gap"] == -3
+
+
+# --- skill extractor unit edge cases ---
+
+
+def test_skill_extractor_word_boundaries_and_false_positives():
+    # Java vs JavaScript
+    assert extract_skills_from_text("JavaScript engineer") == {"javascript"}
+    assert "java" not in extract_skills_from_text("JavaScript engineer")
+    assert "java" not in extract_skills_from_text("Java Script basics")
+    assert extract_skills_from_text("Senior Java Developer") == {"java"}
+    assert extract_skills_from_text("Java and JavaScript") == {"java", "javascript"}
+
+    # C vs C++ vs C# vs .NET vs CI/CD
+    cpp_only = extract_skills_from_text("C++ Systems Engineer")
+    assert "c++" in cpp_only and "c" not in cpp_only and "c#" not in cpp_only
+
+    csharp_dotnet = extract_skills_from_text("C# and .NET Core developer (ASP.NET MVC)")
+    assert "c#" in csharp_dotnet
+    assert ".net" in csharp_dotnet
+    assert "asp.net" in csharp_dotnet
+    assert "c" not in csharp_dotnet
+
+    assert "c" in extract_skills_from_text("Experience with C/C++ embedded systems")
+    assert "c++" in extract_skills_from_text("Experience with C/C++ embedded systems")
+    assert "c" in extract_skills_from_text("Strong C programming fundamentals")
+
+    # Node.js must normalize to "node" without falsely emitting "javascript"
+    node_skills = extract_skills_from_text("Backend role using Node.js and Postgres")
+    assert "node" in node_skills
+    assert "postgresql" in node_skills
+    assert "javascript" not in node_skills
+
+    # React Native vs plain React
+    assert extract_skills_from_text("React Native Engineer") == {"react native"}
+    assert extract_skills_from_text("React and TypeScript") == {"react", "typescript"}
+
+    # Ordinary English prose must NOT produce false positives
+    prose = (
+        "Let's go live next week! Express your ideas to the rest of the team "
+        "in the spring. C-level stakeholders need Type C cables and CI/CD status."
+    )
+    extracted_prose = extract_skills_from_text(prose)
+    assert extracted_prose == {"ci/cd"}
+
+    # Explicit technical phrases for ambiguous words DO match
+    tech = extract_skills_from_text(
+        "Go developer building REST APIs with Express.js, Next.js, and k8s"
+    )
+    assert {"go", "rest", "express", "next", "kubernetes"}.issubset(tech)
+
+
+def test_skills_source_platform_scraped_all_and_dedup(client, db_session):
+    admin = _make_user(db_session, role=Role.admin)
+    _login(client, admin.email)
+
+    assert client.get("/admin/analytics/skills?source=invalid").status_code == 422
+
+    before_platform = _skill_map(
+        client.get("/admin/analytics/skills?limit=50&source=platform").json()
+    )
+    before_scraped = _skill_map(
+        client.get("/admin/analytics/skills?limit=50&source=scraped").json()
+    )
+    before_all = _skill_map(
+        client.get("/admin/analytics/skills?limit=50&source=all").json()
+    )
+
+    emp = _make_user(db_session, role=Role.employer)
+    cand = _make_user(db_session, role=Role.candidate, status=UserStatus.active)
+    _make_resume(db_session, cand, skills=["Python", "Golang"])
+
+    # Platform job demanding Python & FastAPI
+    _make_job(db_session, emp, status=JobStatus.active, skills=["Python", "FastAPI"])
+
+    # Duplicate copy in `jobs` table with source=scraped matching an active aggregated job URL
+    shared_url = f"https://example.com/jobs/shared-{_uid()}"
+    dup_job = Job(
+        employer_id=emp.id,
+        title="Python Backend Duplicate",
+        company_name="Dup Co",
+        description="Python and Django",
+        location="Remote",
+        job_type=JobType.full_time,
+        work_mode=WorkMode.remote,
+        category=JobCategory.backend,
+        experience_min_years=1,
+        experience_max_years=3,
+        currency="PKR",
+        skills=["Python", "Django"],
+        source=JobSource.scraped,
+        status=JobStatus.active,
+        apply_url=shared_url,
+    )
+    db_session.add(dup_job)
+
+    # Active aggregated job with 2 source rows -> MUST count only ONCE per skill
+    agg_active = AggregatedJob(
+        fingerprint=uuid.uuid4().hex + uuid.uuid4().hex,
+        title="Senior Python & Golang Engineer",
+        company_name="Agg Corp",
+        description="Build microservices with Django, Node.js, and Python.",
+        location="Remote",
+        apply_url=shared_url,
+        status="active",
+    )
+    # Inactive aggregated job -> MUST be excluded from scraped and all
+    agg_inactive = AggregatedJob(
+        fingerprint=uuid.uuid4().hex + uuid.uuid4().hex,
+        title="Inactive Rust & Terraform Engineer",
+        company_name="Old Corp",
+        description="Rust and Terraform required.",
+        location="Remote",
+        apply_url=f"https://example.com/jobs/old-{_uid()}",
+        status="inactive",
+    )
+    db_session.add_all([agg_active, agg_inactive])
+    db_session.flush()
+    db_session.add_all(
+        [
+            AggregatedJobSource(
+                job_id=agg_active.id,
+                provider="workable",
+                board="agg",
+                external_id=f"ext-1-{_uid()}",
+                source_url=shared_url,
+                is_active=True,
+            ),
+            AggregatedJobSource(
+                job_id=agg_active.id,
+                provider="company_source",
+                board="agg",
+                external_id=f"ext-2-{_uid()}",
+                source_url=shared_url,
+                is_active=True,
+            ),
+        ]
+    )
+    db_session.commit()
+
+    def _delta(after_map: dict, before_map: dict, skill: str, field: str) -> int:
+        zero = {"supply": 0, "demand": 0, "gap": 0}
+        return after_map.get(skill, zero)[field] - before_map.get(skill, zero)[field]
+
+    res_default = client.get("/admin/analytics/skills?limit=50")
+    assert res_default.status_code == 200
+    assert res_default.json()["source"] == "platform"
+
+    res_platform = client.get("/admin/analytics/skills?limit=50&source=platform")
+    res_scraped = client.get("/admin/analytics/skills?limit=50&source=scraped")
+    res_all = client.get("/admin/analytics/skills?limit=50&source=all")
+    assert res_platform.status_code == 200
+    assert res_scraped.status_code == 200
+    assert res_all.status_code == 200
+    assert res_scraped.json()["source"] == "scraped"
+    assert res_all.json()["source"] == "all"
+
+    plat = _skill_map(res_platform.json())
+    scr = _skill_map(res_scraped.json())
+    allm = _skill_map(res_all.json())
+
+    # Supply is identical across all sources
+    for s in ("python", "go"):
+        assert _delta(plat, before_platform, s, "supply") == 1
+        assert _delta(scr, before_scraped, s, "supply") == 1
+        assert _delta(allm, before_all, s, "supply") == 1
+
+    # Scraped counts agg_active once (despite 2 source rows) and excludes agg_inactive
+    assert _delta(scr, before_scraped, "python", "demand") == 1
+    assert _delta(scr, before_scraped, "go", "demand") == 1
+    assert _delta(scr, before_scraped, "django", "demand") == 1
+    assert _delta(scr, before_scraped, "node", "demand") == 1
+    assert _delta(scr, before_scraped, "rust", "demand") == 0
+    assert _delta(scr, before_scraped, "terraform", "demand") == 0
+
+    # `all` combines platform (non-duplicate) + scraped, excluding dup_job matching shared_url
+    assert _delta(allm, before_all, "python", "demand") == 2  # 1 open platform + 1 active agg
+    assert _delta(allm, before_all, "fastapi", "demand") == 1
+    assert _delta(allm, before_all, "django", "demand") == 1  # not 2 (dup_job skipped)
+    assert _delta(allm, before_all, "go", "demand") == 1
+    assert _delta(allm, before_all, "node", "demand") == 1
+    assert _delta(allm, before_all, "rust", "demand") == 0

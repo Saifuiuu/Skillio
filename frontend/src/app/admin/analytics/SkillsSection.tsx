@@ -14,13 +14,50 @@ import {
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CardHeader, SurfaceCard } from "@/components/ui/SurfaceCard";
-import type { SkillsAnalytics } from "@/lib/api";
+import Tabs from "@/components/ui/Tabs";
+import type { SkillsAnalytics, SkillsSource } from "@/lib/api";
 import { formatSkillLabel } from "./helpers";
 
 const LIMIT_OPTIONS = [15, 30, 50] as const;
 
+const SOURCE_TABS: { value: SkillsSource; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "platform", label: "Platform" },
+  { value: "scraped", label: "Scraped" },
+];
+
+const SOURCE_META: Record<
+  SkillsSource,
+  { badge: string; gapText: string; demandLabel: string; tableSub: string; emptyText: string }
+> = {
+  platform: {
+    badge: "Platform data",
+    gapText: "Gap = open platform jobs minus candidates with the skill.",
+    demandLabel: "Open platform jobs (demand)",
+    tableSub: "Positive gap means more open platform jobs than available candidates.",
+    emptyText: "No parsed candidate resumes or open platform job skills yet.",
+  },
+  scraped: {
+    badge: "Scraped data",
+    gapText: "Gap = active scraped jobs minus candidates with the skill.",
+    demandLabel: "Active scraped jobs (demand)",
+    tableSub: "Positive gap means more active scraped jobs than available candidates.",
+    emptyText: "No parsed candidate resumes or active scraped job skills yet.",
+  },
+  all: {
+    badge: "Platform + Scraped data",
+    gapText: "Gap = open platform and active scraped jobs minus candidates with the skill.",
+    demandLabel: "Platform + scraped jobs (demand)",
+    tableSub:
+      "Positive gap means more open platform and active scraped jobs than available candidates.",
+    emptyText: "No parsed candidate resumes or active job skills yet.",
+  },
+};
+
 type Props = {
   data: SkillsAnalytics | null;
+  source: SkillsSource;
+  onSourceChange: (next: SkillsSource) => void;
   limit: number;
   onLimitChange: (next: number) => void;
   loading: boolean;
@@ -48,12 +85,17 @@ function gapBadgeClass(gap: number): string {
 
 export default function SkillsSection({
   data,
+  source,
+  onSourceChange,
   limit,
   onLimitChange,
   loading,
   error,
   onRetry,
 }: Props) {
+  const activeSource = data?.source ?? source;
+  const meta = SOURCE_META[activeSource];
+
   const chartData = useMemo(() => {
     if (!data) return [];
     return data.items.map((item) => ({
@@ -68,7 +110,7 @@ export default function SkillsSection({
 
   return (
     <section aria-labelledby="analytics-skills-heading" className="space-y-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h2
@@ -78,29 +120,38 @@ export default function SkillsSection({
               Skill supply vs demand
             </h2>
             <span className="rounded-full border border-border bg-card px-2.5 py-0.5 text-xs text-muted-foreground">
-              Platform data
+              {meta.badge}
             </span>
           </div>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            Gap = open platform jobs minus candidates with the skill.
-          </p>
+          <p className="mt-0.5 text-sm text-muted-foreground">{meta.gapText}</p>
         </div>
 
-        <label className="inline-flex items-center gap-2 text-xs font-medium text-muted-foreground">
-          <span>Show top</span>
-          <select
-            value={limit}
-            onChange={(e) => onLimitChange(Number(e.target.value))}
-            aria-label="Number of skills to display"
-            className="rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground outline-none focus:border-brand focus:ring-2 focus:ring-brand/30"
-          >
-            {LIMIT_OPTIONS.map((opt) => (
-              <option key={opt} value={opt}>
-                {opt} skills
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="overflow-x-auto pb-1 sm:pb-0">
+            <Tabs
+              aria-label="Skill demand source"
+              items={SOURCE_TABS}
+              value={source}
+              onChange={onSourceChange}
+            />
+          </div>
+
+          <label className="inline-flex items-center gap-2 text-xs font-medium text-muted-foreground">
+            <span>Show top</span>
+            <select
+              value={limit}
+              onChange={(e) => onLimitChange(Number(e.target.value))}
+              aria-label="Number of skills to display"
+              className="rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground outline-none focus:border-brand focus:ring-2 focus:ring-brand/30"
+            >
+              {LIMIT_OPTIONS.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt} skills
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
       </div>
 
       {error ? (
@@ -121,9 +172,7 @@ export default function SkillsSection({
         </SurfaceCard>
       ) : !data || data.items.length === 0 ? (
         <SurfaceCard>
-          <p className="text-sm text-muted-foreground">
-            No parsed candidate resumes or open platform job skills yet.
-          </p>
+          <p className="text-sm text-muted-foreground">{meta.emptyText}</p>
         </SurfaceCard>
       ) : (
         <div
@@ -170,7 +219,7 @@ export default function SkillsSection({
                   <Legend wrapperStyle={{ fontSize: "12px" }} />
                   <Bar
                     dataKey="demand"
-                    name="Open jobs (demand)"
+                    name={meta.demandLabel}
                     fill="var(--brand)"
                     radius={[0, 4, 4, 0]}
                     maxBarSize={14}
@@ -188,10 +237,7 @@ export default function SkillsSection({
           </SurfaceCard>
 
           <SurfaceCard>
-            <CardHeader
-              title="Gap breakdown"
-              subtitle="Positive gap means more open jobs than available candidates."
-            />
+            <CardHeader title="Gap breakdown" subtitle={meta.tableSub} />
             <div className="overflow-x-auto">
               <table className="w-full min-w-[420px] text-left text-sm">
                 <thead>

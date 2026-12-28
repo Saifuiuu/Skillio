@@ -16,6 +16,7 @@ from app.Dtos.admin_analytics import (
     ScraperHealthOut,
     ScraperSourceHealthOut,
     SkillsAnalyticsOut,
+    SkillsSource,
     SkillSupplyDemandOut,
 )
 from app.models.aggregation import (
@@ -25,10 +26,11 @@ from app.models.aggregation import (
     AggregationSourceRecord,
 )
 from app.models.application import Application, ApplicationStatus
-from app.models.job import Job, JobStatus
+from app.models.job import Job, JobSource, JobStatus
 from app.models.resume import ParseStatus, Resume, ResumeStatus
 from app.models.user import Role, User, UserStatus
 from app.services.matching import normalize_skill
+from app.services.skill_extractor import extract_skills_from_text
 
 router = APIRouter(prefix="/admin/analytics", tags=["admin analytics"])
 
@@ -165,10 +167,19 @@ def get_applications_analytics(
 @router.get("/skills", response_model=SkillsAnalyticsOut)
 def get_skills_analytics(
     limit: int = Query(15, ge=1, le=50),
+    source: SkillsSource = Query("platform"),
     db: Session = Depends(get_db),
     _admin: User = Depends(require_admin),
 ) -> SkillsAnalyticsOut:
-    """Skill supply vs demand gap using platform jobs and parsed active candidate CVs.
+    """Skill supply vs demand gap.
+
+    Supply always comes from active candidates' non-archived, parsed CVs.
+    Demand source:
+    - platform: open platform jobs (`jobs.skills`), unchanged behaviour.
+    - scraped: active `aggregated_jobs` (title + description keyword match).
+    - all: platform + scraped, defensively excluding any `jobs` row marked
+      `source='scraped'` whose normalized `apply_url` already exists in active
+      `aggregated_jobs`.
 
     Ordered deterministically by max(supply, demand) DESC, demand DESC, skill ASC.
     """
@@ -196,19 +207,50 @@ def get_skills_analytics(
             if norm:
                 supply_by_skill[norm].add(candidate_id)
 
-    demand_by_skill: dict[str, set[uuid.UUID]] = defaultdict(set)
-    job_rows = db.execute(
-        select(Job.id, Job.skills).where(Job.status == JobStatus.active)
-    ).all()
-    for job_id, skills in job_rows:
-        if not skills:
-            continue
-        for skill in skills:
-            if not isinstance(skill, str):
+    demand_by_skill: dict[str, set[str]] = defaultdict(set)
+    active_scraped_urls: set[str] = set()
+
+    if source in ("scraped", "all"):
+        # Query aggregated_jobs directly (not joined to aggregated_job_sources)
+        # so each active job is counted once per skill even with multiple sources.
+        agg_rows = db.execute(
+            select(
+                AggregatedJob.id,
+                AggregatedJob.title,
+                AggregatedJob.description,
+                AggregatedJob.apply_url,
+            ).where(AggregatedJob.status == "active")
+        ).all()
+        for agg_id, title, description, apply_url in agg_rows:
+            if source == "all" and isinstance(apply_url, str) and apply_url.strip():
+                active_scraped_urls.add(apply_url.strip().rstrip("/").lower())
+            job_key = f"scraped:{agg_id}"
+            for norm in extract_skills_from_text(title, description):
+                demand_by_skill[norm].add(job_key)
+
+    if source in ("platform", "all"):
+        job_rows = db.execute(
+            select(Job.id, Job.skills, Job.source, Job.apply_url).where(
+                Job.status == JobStatus.active
+            )
+        ).all()
+        for job_id, skills, job_source, apply_url in job_rows:
+            if (
+                source == "all"
+                and job_source == JobSource.scraped
+                and isinstance(apply_url, str)
+                and apply_url.strip().rstrip("/").lower() in active_scraped_urls
+            ):
                 continue
-            norm = normalize_skill(skill)
-            if norm:
-                demand_by_skill[norm].add(job_id)
+            if not skills:
+                continue
+            job_key = f"platform:{job_id}"
+            for skill in skills:
+                if not isinstance(skill, str):
+                    continue
+                norm = normalize_skill(skill)
+                if norm:
+                    demand_by_skill[norm].add(job_key)
 
     all_skills = set(supply_by_skill.keys()) | set(demand_by_skill.keys())
     ranked: list[SkillSupplyDemandOut] = []
@@ -229,7 +271,7 @@ def get_skills_analytics(
     )
 
     return SkillsAnalyticsOut(
-        source="platform",
+        source=source,
         limit=limit,
         total_skills=len(ranked),
         items=ranked[:limit],

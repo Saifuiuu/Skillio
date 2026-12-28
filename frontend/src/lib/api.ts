@@ -875,8 +875,10 @@ export type SkillSupplyDemand = {
   gap: number;
 };
 
+export type SkillsSource = "platform" | "all" | "scraped";
+
 export type SkillsAnalytics = {
-  source: "platform";
+  source: SkillsSource;
   limit: number;
   total_skills: number;
   items: SkillSupplyDemand[];
@@ -921,9 +923,12 @@ export function getAdminApplicationsAnalytics(days?: AnalyticsDaysFilter) {
   );
 }
 
-export function getAdminSkillsAnalytics(limit = 15) {
+export function getAdminSkillsAnalytics(
+  limit = 15,
+  source: SkillsSource = "platform"
+) {
   return authed<SkillsAnalytics>(
-    `/admin/analytics/skills${toQuery({ limit })}`
+    `/admin/analytics/skills${toQuery({ limit, source })}`
   );
 }
 
