@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.api.routes import (
     admin,
+    admin_analytics,
     aggregation,
     applications,
     auth,
@@ -62,6 +63,7 @@ app.add_middleware(
 
 app.include_router(auth.router)
 app.include_router(admin.router)
+app.include_router(admin_analytics.router)
 app.include_router(jobs.router)
 app.include_router(resumes.router)
 app.include_router(applications.router)

@@ -1,0 +1,534 @@
+"""Admin analytics endpoint coverage (read-only, aggregate-only, admin-only)."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from app.core.security import hash_password
+from app.models.aggregation import (
+    AggregatedJob,
+    AggregatedJobSource,
+    AggregationRun,
+    AggregationSourceRecord,
+)
+from app.models.application import Application, ApplicationStatus
+from app.models.job import (
+    Job,
+    JobCategory,
+    JobSource,
+    JobStatus,
+    JobType,
+    WorkMode,
+)
+from app.models.resume import ExtractionStatus, ParseStatus, Resume, ResumeStatus
+from app.models.user import Role, User, UserStatus
+
+_ENDPOINTS = (
+    "/admin/analytics/overview",
+    "/admin/analytics/applications",
+    "/admin/analytics/skills",
+    "/admin/analytics/scraper-health",
+)
+
+
+def _uid() -> str:
+    return uuid.uuid4().hex[:8]
+
+
+def _make_user(
+    db_session,
+    *,
+    role: Role = Role.candidate,
+    status: UserStatus = UserStatus.active,
+    password: str = "Password1!",
+) -> User:
+    user = User(
+        email=f"analytics-{role.value}-{_uid()}@example.com",
+        full_name=f"Analytics {role.value}",
+        password_hash=hash_password(password),
+        role=role,
+        status=status,
+        auth_provider="local",
+        email_verified=True,
+    )
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    return user
+
+
+def _login(client, email: str, password: str = "Password1!") -> None:
+    res = client.post("/auth/login", json={"email": email, "password": password})
+    assert res.status_code == 204
+
+
+def _make_job(
+    db_session,
+    employer: User,
+    *,
+    title: str | None = None,
+    category: JobCategory = JobCategory.backend,
+    status: JobStatus = JobStatus.active,
+    skills: list[str] | None = None,
+) -> Job:
+    job = Job(
+        employer_id=employer.id,
+        title=title or f"Engineer {_uid()}",
+        company_name="Analytics Corp",
+        description="Build reliable systems.",
+        location="Remote",
+        job_type=JobType.full_time,
+        work_mode=WorkMode.remote,
+        category=category,
+        experience_min_years=1,
+        experience_max_years=4,
+        currency="PKR",
+        skills=skills if skills is not None else [],
+        source=JobSource.employer_posted,
+        status=status,
+    )
+    db_session.add(job)
+    db_session.commit()
+    db_session.refresh(job)
+    return job
+
+
+def _make_resume(
+    db_session,
+    candidate: User,
+    *,
+    skills: list[str] | None = None,
+    status: ResumeStatus = ResumeStatus.active,
+    parse_status: ParseStatus = ParseStatus.ok,
+) -> Resume:
+    resume = Resume(
+        candidate_id=candidate.id,
+        title=f"CV {_uid()}",
+        original_filename="cv.pdf",
+        stored_filename=f"{uuid.uuid4().hex}.pdf",
+        content_type="application/pdf",
+        file_size_bytes=128,
+        extraction_status=ExtractionStatus.ok,
+        status=status,
+        parse_status=parse_status,
+        parsed_data={"skills": skills} if skills is not None else None,
+    )
+    db_session.add(resume)
+    db_session.commit()
+    db_session.refresh(resume)
+    return resume
+
+
+def _make_application(
+    db_session,
+    job: Job,
+    candidate: User,
+    resume: Resume,
+    *,
+    status: ApplicationStatus = ApplicationStatus.applied,
+    created_at: datetime | None = None,
+) -> Application:
+    app = Application(
+        job_id=job.id,
+        candidate_id=candidate.id,
+        resume_id=resume.id,
+        status=status,
+    )
+    if created_at is not None:
+        app.created_at = created_at
+    db_session.add(app)
+    db_session.commit()
+    db_session.refresh(app)
+    return app
+
+
+def _skill_map(payload: dict) -> dict[str, dict]:
+    return {item["skill"]: item for item in payload["items"]}
+
+
+def _category_map(payload: dict) -> dict[str, int]:
+    return {item["category"]: item["count"] for item in payload["by_category"]}
+
+
+# --- authz & PII checks ---
+
+
+@pytest.mark.parametrize("path", _ENDPOINTS)
+def test_analytics_unauthenticated_401(client, path):
+    client.cookies.clear()
+    assert client.get(path).status_code == 401
+
+
+@pytest.mark.parametrize("path", _ENDPOINTS)
+@pytest.mark.parametrize("role", [Role.candidate, Role.employer, Role.interviewer])
+def test_analytics_non_admin_403(client, db_session, path, role):
+    user = _make_user(db_session, role=role)
+    _login(client, user.email)
+    assert client.get(path).status_code == 403
+
+
+def test_analytics_empty_data_and_no_pii(client, db_session):
+    admin = _make_user(db_session, role=Role.admin)
+    _login(client, admin.email)
+
+    overview = client.get("/admin/analytics/overview")
+    assert overview.status_code == 200
+    ov = overview.json()
+    assert ov["users_by_role"]["admin"] >= 1
+    assert ov["users_by_status"]["active"] >= 1
+    assert ov["total_users"] == sum(ov["users_by_role"].values())
+    assert ov["total_platform_jobs"] == sum(ov["jobs_by_status"].values())
+    assert "total_applications" in ov
+    assert "active_resumes" in ov
+    assert admin.email not in overview.text
+    assert str(admin.id) not in overview.text
+    assert (admin.full_name or "") not in overview.text
+
+    apps = client.get("/admin/analytics/applications")
+    assert apps.status_code == 200
+    ab = apps.json()
+    assert ab["days"] is None
+    assert ab["total_applications"] == sum(ab["by_status"].values())
+    assert isinstance(ab["by_category"], list)
+    assert admin.email not in apps.text
+
+    skills = client.get("/admin/analytics/skills")
+    assert skills.status_code == 200
+    sb = skills.json()
+    assert sb["source"] == "platform"
+    assert sb["limit"] == 15
+    assert sb["total_skills"] >= 0
+    assert isinstance(sb["items"], list)
+    assert admin.email not in skills.text
+
+    scraper = client.get("/admin/analytics/scraper-health")
+    assert scraper.status_code == 200
+    hb = scraper.json()
+    assert "filtered_out_count" in hb["missing_fields"]
+    assert hb["total_sources"] == len(hb["sources"])
+    assert admin.email not in scraper.text
+
+
+# --- /overview ---
+
+
+def test_overview_counts_delta(client, db_session):
+    admin = _make_user(db_session, role=Role.admin)
+    _login(client, admin.email)
+
+    before = client.get("/admin/analytics/overview").json()
+
+    cand_active = _make_user(db_session, role=Role.candidate, status=UserStatus.active)
+    emp_pending = _make_user(
+        db_session, role=Role.employer, status=UserStatus.pending_verification
+    )
+    job_open = _make_job(db_session, emp_pending, status=JobStatus.active)
+    _make_job(db_session, emp_pending, status=JobStatus.closed_filled)
+    _make_job(db_session, emp_pending, status=JobStatus.inactive)
+    active_cv = _make_resume(db_session, cand_active, status=ResumeStatus.active)
+    _make_resume(db_session, cand_active, status=ResumeStatus.archived)
+    _make_application(db_session, job_open, cand_active, active_cv)
+
+    # Aggregated jobs must NOT be counted as platform jobs
+    db_session.add(
+        AggregatedJob(
+            fingerprint=uuid.uuid4().hex + uuid.uuid4().hex,
+            title="External Role",
+            company_name="External Co",
+            description="Not a platform job",
+            location="Remote",
+            apply_url="https://example.com/apply",
+            status="active",
+        )
+    )
+    db_session.commit()
+
+    after = client.get("/admin/analytics/overview").json()
+    assert after["total_users"] - before["total_users"] == 2
+    assert after["users_by_role"]["candidate"] - before["users_by_role"]["candidate"] == 1
+    assert after["users_by_role"]["employer"] - before["users_by_role"]["employer"] == 1
+    assert after["users_by_status"]["active"] - before["users_by_status"]["active"] == 1
+    assert (
+        after["users_by_status"]["pending_verification"]
+        - before["users_by_status"]["pending_verification"]
+        == 1
+    )
+    assert after["total_platform_jobs"] - before["total_platform_jobs"] == 3
+    assert after["jobs_by_status"]["active"] - before["jobs_by_status"]["active"] == 1
+    assert (
+        after["jobs_by_status"]["closed_filled"]
+        - before["jobs_by_status"]["closed_filled"]
+        == 1
+    )
+    assert after["jobs_by_status"]["inactive"] - before["jobs_by_status"]["inactive"] == 1
+    assert after["total_applications"] - before["total_applications"] == 1
+    assert after["active_resumes"] - before["active_resumes"] == 1
+
+
+# --- /applications ---
+
+
+def test_applications_days_filter_status_and_category(client, db_session):
+    admin = _make_user(db_session, role=Role.admin)
+    _login(client, admin.email)
+
+    assert client.get("/admin/analytics/applications?days=14").status_code == 422
+
+    before_all = client.get("/admin/analytics/applications").json()
+    before_7 = client.get("/admin/analytics/applications?days=7").json()
+    before_30 = client.get("/admin/analytics/applications?days=30").json()
+    before_90 = client.get("/admin/analytics/applications?days=90").json()
+
+    emp = _make_user(db_session, role=Role.employer)
+    cand = _make_user(db_session, role=Role.candidate)
+    cv = _make_resume(db_session, cand)
+    be_job = _make_job(db_session, emp, category=JobCategory.backend)
+    fe_job = _make_job(db_session, emp, category=JobCategory.frontend)
+    ops_job = _make_job(db_session, emp, category=JobCategory.devops)
+
+    now = datetime.now(UTC)
+    _make_application(
+        db_session,
+        be_job,
+        cand,
+        cv,
+        status=ApplicationStatus.applied,
+        created_at=now - timedelta(days=2),
+    )
+    _make_application(
+        db_session,
+        fe_job,
+        cand,
+        cv,
+        status=ApplicationStatus.shortlisted,
+        created_at=now - timedelta(days=20),
+    )
+    _make_application(
+        db_session,
+        ops_job,
+        cand,
+        cv,
+        status=ApplicationStatus.rejected,
+        created_at=now - timedelta(days=60),
+    )
+
+    after_all_res = client.get("/admin/analytics/applications")
+    after_7_res = client.get("/admin/analytics/applications?days=7")
+    after_30_res = client.get("/admin/analytics/applications?days=30")
+    after_90_res = client.get("/admin/analytics/applications?days=90")
+    assert after_all_res.status_code == 200
+    assert after_7_res.status_code == 200
+    assert after_30_res.status_code == 200
+    assert after_90_res.status_code == 200
+    after_all = after_all_res.json()
+    after_7 = after_7_res.json()
+    after_30 = after_30_res.json()
+    after_90 = after_90_res.json()
+
+    assert after_all["days"] is None
+    assert after_7["days"] == 7
+    assert after_30["days"] == 30
+    assert after_90["days"] == 90
+
+    assert after_all["total_applications"] - before_all["total_applications"] == 3
+    assert after_7["total_applications"] - before_7["total_applications"] == 1
+    assert after_30["total_applications"] - before_30["total_applications"] == 2
+    assert after_90["total_applications"] - before_90["total_applications"] == 3
+
+    assert after_all["by_status"]["applied"] - before_all["by_status"]["applied"] == 1
+    assert (
+        after_all["by_status"]["shortlisted"] - before_all["by_status"]["shortlisted"]
+        == 1
+    )
+    assert after_all["by_status"]["rejected"] - before_all["by_status"]["rejected"] == 1
+
+    before_cats = _category_map(before_all)
+    after_cats = _category_map(after_all)
+    assert after_cats.get("backend", 0) - before_cats.get("backend", 0) == 1
+    assert after_cats.get("frontend", 0) - before_cats.get("frontend", 0) == 1
+    assert after_cats.get("devops", 0) - before_cats.get("devops", 0) == 1
+
+
+# --- /skills ---
+
+
+def test_skills_dedup_aliases_exclusions_and_gap(client, db_session):
+    admin = _make_user(db_session, role=Role.admin)
+    _login(client, admin.email)
+
+    tag = f"skilltag-{_uid()}"
+    before = _skill_map(client.get("/admin/analytics/skills?limit=50").json())
+
+    emp = _make_user(db_session, role=Role.employer)
+    # Candidate with 3 active parsed CVs listing the same skill & aliases
+    cand_multi = _make_user(db_session, role=Role.candidate, status=UserStatus.active)
+    _make_resume(db_session, cand_multi, skills=["JS", "React.js", tag])
+    _make_resume(db_session, cand_multi, skills=["JavaScript", "reactjs", tag])
+    _make_resume(db_session, cand_multi, skills=["  javascript  ", "React", tag])
+
+    # Excluded candidates/resumes: archived, unparsed, failed, suspended
+    cand_excluded = _make_user(db_session, role=Role.candidate, status=UserStatus.active)
+    _make_resume(
+        db_session, cand_excluded, skills=[tag, "k8s"], status=ResumeStatus.archived
+    )
+    _make_resume(
+        db_session, cand_excluded, skills=[tag, "k8s"], parse_status=ParseStatus.not_parsed
+    )
+    _make_resume(
+        db_session, cand_excluded, skills=[tag, "k8s"], parse_status=ParseStatus.failed
+    )
+    cand_suspended = _make_user(
+        db_session, role=Role.candidate, status=UserStatus.suspended
+    )
+    _make_resume(db_session, cand_suspended, skills=[tag, "k8s"])
+
+    # Demand: 2 open jobs listing alias variants (each job counted once per normalized skill)
+    _make_job(db_session, emp, status=JobStatus.active, skills=["JS", "JavaScript", tag])
+    _make_job(db_session, emp, status=JobStatus.active, skills=["ReactJS", "k8s", tag])
+    # Excluded jobs: closed_filled & inactive
+    _make_job(db_session, emp, status=JobStatus.closed_filled, skills=[tag, "JS", "k8s"])
+    _make_job(db_session, emp, status=JobStatus.inactive, skills=[tag, "JS", "k8s"])
+
+    res = client.get("/admin/analytics/skills?limit=50")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["source"] == "platform"
+    assert body["limit"] == 50
+    after = _skill_map(body)
+
+    def _delta(skill: str, field: str) -> int:
+        return after[skill][field] - before.get(skill, {"supply": 0, "demand": 0, "gap": 0})[field]
+
+    # Unique tag: 1 active candidate (3 CVs counted once), 2 open jobs
+    assert _delta(tag, "supply") == 1
+    assert _delta(tag, "demand") == 2
+    assert _delta(tag, "gap") == 1
+
+    # Alias merging: js -> javascript, react.js/reactjs -> react, k8s -> kubernetes
+    assert _delta("javascript", "supply") == 1
+    assert _delta("javascript", "demand") == 1
+    assert _delta("javascript", "gap") == 0
+
+    assert _delta("react", "supply") == 1
+    assert _delta("react", "demand") == 1
+    assert _delta("react", "gap") == 0
+
+    assert _delta("kubernetes", "supply") == 0
+    assert _delta("kubernetes", "demand") == 1
+    assert _delta("kubernetes", "gap") == 1
+
+    # Validation bounds
+    assert client.get("/admin/analytics/skills?limit=0").status_code == 422
+    assert client.get("/admin/analytics/skills?limit=51").status_code == 422
+
+    # Deterministic ordering across repeated calls
+    second = client.get("/admin/analytics/skills?limit=50").json()
+    assert body["items"] == second["items"]
+
+
+# --- /scraper-health ---
+
+
+def test_scraper_health_reports_stored_fields_and_missing_filtered_count(
+    client, db_session
+):
+    admin = _make_user(db_session, role=Role.admin)
+    _login(client, admin.email)
+
+    key_ok = f"src-ok-{_uid()}"
+    key_fail = f"src-fail-{_uid()}"
+    db_session.add_all(
+        [
+            AggregationSourceRecord(
+                source_key=key_ok,
+                name="Acme Healthy",
+                enabled=True,
+                adapters=[{"type": "workable", "account": "acme"}],
+                config={},
+                needs_attention=False,
+                consecutive_failures=0,
+            ),
+            AggregationSourceRecord(
+                source_key=key_fail,
+                name="Beta Broken",
+                enabled=True,
+                adapters=[{"type": "html_list", "listing_url": "https://example.com"}],
+                config={},
+                needs_attention=True,
+                attention_reason="Blocked by robots.txt",
+                consecutive_failures=2,
+            ),
+        ]
+    )
+    job = AggregatedJob(
+        fingerprint=uuid.uuid4().hex + uuid.uuid4().hex,
+        title="Backend Dev",
+        company_name="Acme Healthy",
+        description="API work",
+        location="Remote",
+        apply_url="https://example.com/job/1",
+        status="active",
+    )
+    db_session.add(job)
+    db_session.flush()
+    db_session.add(
+        AggregatedJobSource(
+            job_id=job.id,
+            provider="company_source",
+            board=key_ok,
+            external_id=f"ext-{_uid()}",
+            source_url="https://example.com/job/1",
+            is_active=True,
+        )
+    )
+
+    t1 = datetime.now(UTC) - timedelta(hours=2)
+    db_session.add(
+        AggregationRun(
+            status="completed",
+            trigger="manual",
+            requested_sources=[{"source_id": key_ok}, {"source_id": key_fail}],
+            source_results=[
+                {
+                    "source_id": key_ok,
+                    "status": "succeeded",
+                    "adapters_failed": [{"adapter": "greenhouse", "status": "failed"}],
+                },
+                {
+                    "source_id": key_fail,
+                    "status": "blocked_by_robots",
+                    "adapters_failed": [
+                        {"adapter": "html_list", "status": "blocked_by_robots"}
+                    ],
+                },
+            ],
+            imported_count=1,
+            completed_at=t1,
+        )
+    )
+    db_session.commit()
+
+    res = client.get("/admin/analytics/scraper-health")
+    assert res.status_code == 200
+    body = res.json()
+    assert "filtered_out_count" in body["missing_fields"]
+    by_key = {s["source_key"]: s for s in body["sources"]}
+
+    ok_src = by_key[key_ok]
+    assert ok_src["status"] == "healthy"
+    assert ok_src["job_count"] == 1
+    assert ok_src["error_count"] == 1
+    assert ok_src["consecutive_failures"] == 0
+    assert ok_src["last_successful_run_at"] is not None
+    assert ok_src["filtered_out_count"] is None
+
+    fail_src = by_key[key_fail]
+    assert fail_src["status"] == "needs_attention"
+    assert fail_src["job_count"] == 0
+    assert fail_src["error_count"] == 1
+    assert fail_src["consecutive_failures"] == 2
+    assert fail_src["last_successful_run_at"] is None
+    assert fail_src["filtered_out_count"] is None
