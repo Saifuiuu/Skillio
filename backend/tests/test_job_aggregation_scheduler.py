@@ -347,3 +347,164 @@ def test_blocked_source_does_not_prevent_later_source_from_running(
     assert results["blocked"]["blocked_by_robots"] is True
     assert results["available"]["status"] == "succeeded"
     assert results["available"]["jobs_found"] == 1
+
+
+def test_paged_json_post_is_resolved_and_skips_auto_resolve(db_session, monkeypatch):
+    from app.models.aggregation import AggregationSourceRecord
+    from app.services.job_aggregation.adapters import NormalizedJob, SourceFetchResult
+
+    source = AggregationSourceRecord(
+        source_key="contour-test",
+        name="Contour Test",
+        enabled=True,
+        needs_config=False,
+        auto_enable_on_resolve=True,
+        adapters=[
+            {
+                "type": "paged_json_post",
+                "endpoint": "https://contour.test/service.php?slug=jobs",
+                "mapping": {"title": "title", "external_id": "id"},
+                "needs_config": False,
+            }
+        ],
+        config={"career_urls": ["https://contour.test/jobs/"]},
+    )
+    db_session.add(source)
+    db_session.commit()
+
+    detect_calls = []
+    monkeypatch.setattr(
+        engine,
+        "detect_ats_at_url",
+        lambda client, url: detect_calls.append(url) or [],
+    )
+    monkeypatch.setattr(
+        engine,
+        "fetch_configured_adapter",
+        lambda client, src, key, adapter: SourceFetchResult(
+            jobs=[
+                NormalizedJob(
+                    provider="paged_json_post",
+                    board=key,
+                    external_id="R100",
+                    title="Software Engineer",
+                    company_name=src["name"],
+                    description="Backend engineering",
+                    location="Karachi",
+                    apply_url="https://contour.test/job/R100",
+                )
+            ],
+            complete_snapshot=True,
+        ),
+    )
+
+    with httpx.Client() as client:
+        result = engine._run_source(db_session, client, source)
+
+    db_session.refresh(source)
+    assert detect_calls == []
+    assert result["status"] == "succeeded"
+    assert result["needs_attention"] is False
+    assert source.needs_attention is False
+    assert source.attention_reason is None
+    assert source.needs_config is False
+    assert source.consecutive_failures == 0
+
+
+def test_zero_result_run_keeps_source_flagged_needs_attention(db_session, monkeypatch):
+    from app.models.aggregation import AggregationSourceRecord
+    from app.services.job_aggregation.adapters import SourceFetchResult
+
+    source = AggregationSourceRecord(
+        source_key="empty-src",
+        name="Empty Source",
+        enabled=True,
+        needs_config=False,
+        adapters=[
+            {
+                "type": "html_list",
+                "listing_url": "https://empty.test/jobs/",
+            }
+        ],
+        config={},
+    )
+    db_session.add(source)
+    db_session.commit()
+
+    monkeypatch.setattr(
+        engine,
+        "fetch_configured_adapter",
+        lambda client, src, key, adapter: SourceFetchResult(
+            jobs=[], complete_snapshot=True
+        ),
+    )
+
+    with httpx.Client() as client:
+        result = engine._run_source(db_session, client, source)
+
+    db_session.refresh(source)
+    assert result["status"] == "needs_attention"
+    assert result["needs_attention"] is True
+    assert source.needs_attention is True
+    assert source.consecutive_failures == 1
+    assert source.attention_reason
+
+
+def test_later_successful_run_clears_stale_needs_attention_flag(
+    db_session, monkeypatch
+):
+    from app.models.aggregation import AggregationSourceRecord
+    from app.services.job_aggregation.adapters import NormalizedJob, SourceFetchResult
+
+    source = AggregationSourceRecord(
+        source_key="recover-src",
+        name="Recover Source",
+        enabled=True,
+        needs_config=False,
+        needs_attention=True,
+        attention_reason="Could not automatically detect a supported ATS on the careers page.",
+        consecutive_failures=2,
+        adapters=[
+            {
+                "type": "paged_json_post",
+                "endpoint": "https://recover.test/service.php?slug=jobs",
+                "mapping": {"title": "title", "external_id": "id"},
+                "needs_config": False,
+            }
+        ],
+        config={"career_urls": ["https://recover.test/jobs/"]},
+    )
+    db_session.add(source)
+    db_session.commit()
+
+    monkeypatch.setattr(
+        engine,
+        "fetch_configured_adapter",
+        lambda client, src, key, adapter: SourceFetchResult(
+            jobs=[
+                NormalizedJob(
+                    provider="paged_json_post",
+                    board=key,
+                    external_id="R200",
+                    title="DevOps Engineer",
+                    company_name=src["name"],
+                    description="Cloud infrastructure",
+                    location="Remote",
+                    apply_url="https://recover.test/job/R200",
+                )
+            ],
+            complete_snapshot=True,
+        ),
+    )
+
+    with httpx.Client() as client:
+        result = engine._run_source(db_session, client, source)
+
+    db_session.refresh(source)
+    assert result["status"] == "succeeded"
+    assert result["needs_attention"] is False
+    assert result["error"] is None
+    assert source.needs_attention is False
+    assert source.attention_reason is None
+    assert source.consecutive_failures == 0
+    assert source.needs_config is False

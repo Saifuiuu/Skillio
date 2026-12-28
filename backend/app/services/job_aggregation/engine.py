@@ -461,7 +461,6 @@ def _run_source(
         }
 
     _, attempts = _try_auto_resolve(db, client, source)
-    resolution_needs_attention = source.needs_attention
     last_error = "No adapter returned any jobs"
     source_key = source.source_key
     source_payload = {"name": source.name, **source.config}
@@ -506,9 +505,8 @@ def _run_source(
             if fetched.discovered_config:
                 _save_discovered_adapter(db, source, fetched.discovered_config)
             source.consecutive_failures = 0
-            if not resolution_needs_attention or fetched.discovered_config:
-                source.needs_attention = False
-                source.attention_reason = None
+            source.needs_attention = False
+            source.attention_reason = None
             source.is_paused = False
             source.needs_config = any(
                 adapter.get("needs_config")
