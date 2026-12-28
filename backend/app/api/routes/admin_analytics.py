@@ -39,7 +39,6 @@ require_admin = require_role("admin")
 _UNCATEGORIZED = "Uncategorized"
 _ALLOWED_DAYS = frozenset({7, 30, 90})
 _RECENT_RUNS_LIMIT = 50
-_SCRAPER_MISSING_FIELDS = ["filtered_out_count"]
 
 
 def _entry_error_count(entry: dict) -> int:
@@ -49,6 +48,13 @@ def _entry_error_count(entry: dict) -> int:
     if entry.get("status") in ("needs_attention", "blocked_by_robots"):
         return 1
     return 0
+
+
+def _entry_filtered_out_count(entry: dict) -> int | None:
+    value = entry.get("filtered_out_count")
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
 
 
 def _source_health_status(
@@ -316,6 +322,7 @@ def get_scraper_health(
 
     last_success: dict[str, datetime] = {}
     error_counts: dict[str, int] = {}
+    filtered_out_counts: dict[str, int | None] = {}
     if sources:
         source_key_set = set(source_keys)
         run_ts_expr = func.coalesce(
@@ -343,9 +350,11 @@ def get_scraper_health(
                     or source_id not in source_key_set
                 ):
                     continue
-                # Only count errors from the most recent run that includes this source.
+                # Only count errors and filtered-out jobs from the most recent run for this source.
                 if source_id not in error_counts:
                     error_counts[source_id] = _entry_error_count(entry)
+                if source_id not in filtered_out_counts:
+                    filtered_out_counts[source_id] = _entry_filtered_out_count(entry)
                 if (
                     source_id not in last_success
                     and entry.get("status") == "succeeded"
@@ -391,13 +400,19 @@ def get_scraper_health(
             last_successful_run_at=last_success.get(source.source_key),
             job_count=job_counts.get(source.source_key, 0),
             error_count=error_counts.get(source.source_key, 0),
-            filtered_out_count=None,
+            filtered_out_count=filtered_out_counts.get(source.source_key),
         )
         for source in sources
     ]
 
+    missing_fields = (
+        ["filtered_out_count"]
+        if any(item.filtered_out_count is None for item in items)
+        else []
+    )
+
     return ScraperHealthOut(
         total_sources=len(items),
-        missing_fields=list(_SCRAPER_MISSING_FIELDS),
+        missing_fields=missing_fields,
         sources=items,
     )

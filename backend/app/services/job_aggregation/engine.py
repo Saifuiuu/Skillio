@@ -44,14 +44,63 @@ from app.services.job_aggregation.source_adapters import fetch_configured_adapte
 logger = logging.getLogger(__name__)
 _GLOBAL_LOCK_NAME = "job-aggregation"
 _LOCK_LEASE = timedelta(hours=6)
-_IT_EXCLUSION = re.compile(
-    r"\b(sales|marketing|account executive|account manager|business development|"
-    r"business developer|bd coordination|recruiter|recruitment|human resources|"
-    r"hr|hr generalist|accountant|accounting|finance|legal counsel|public relations|"
-    r"content creator|electrical|management trainee|resource allocation|"
-    r"find your own role)\b",
+# 1. Explicit non-job or non-IT phrases that must NEVER be rescued by a weak IT word.
+_NON_IT_OVERRIDE = re.compile(
+    r"\b(video editor|videographer|data entry|childcare|front desk|receptionist|"
+    r"office boy|janitor|cleaner|security guard|nurse|client partner|"
+    r"electrical\s+engineer(?:s|ing)?|find your own role)\b|"
+    r"future\s+sync\b.*\bcohort\b",
     re.IGNORECASE,
 )
+
+# 2. Strong IT / tech signals (checked after _NON_IT_OVERRIDE).
+_STRONG_IT = re.compile(
+    r"(?<!\w)(?:"
+    r"software|developer|engineer|engineering|devops|devsecops|secops|aisecops|"
+    r"site reliability|full[\s-]?stack|front[\s-]?end|back[\s-]?end|"
+    r"android|flutter|react|angular|vue|next\.?js|node\.?js|django|fastapi|flask|"
+    r"laravel|rails|spring boot|python|javascript|typescript|golang|java|elixir|"
+    r"rust|ruby|kotlin|swift|php|sql|postgres(?:ql|sql)?|mysql|mongodb|redis|"
+    r"kafka|docker|kubernetes|terraform|azure|aws|gcp|cloud|cyber|infosec|"
+    r"information security|netsuite|salesforce|dynamics|sharepoint|kong|maui|"
+    r"blazor|vb6|database|sysadmin|systems?\s+administrator|network|"
+    r"it\s+(?:security|analyst|infrastructure|support|project|helpdesk)|"
+    r"technical\s+(?:support|consultant|account|recruiter|content)|"
+    r"application\s+support|helpdesk|embedded|firmware|automation|"
+    r"tester|test\s+(?:manager|consultant)|solutions?\s+architect|"
+    r"data\s+(?:scientist|engineer|analyst|architect|governance|consultant|intern)|"
+    r"data\s+and\s+(?:connectors|ai)|business intelligence|product manager|"
+    r"business analyst|delivery\s+(?:manager|director)|implementation\s+specialist|"
+    r"scrum master|agile coach|machine learning|deep learning|agentic|"
+    r"microsoft\s+365|ui\s*/\s*ux|ux\s*/\s*ui|platform\s+(?:consultant|engineer)|"
+    r"ai\s*/\s*ml|gen\s*ai|llm|voip"
+    r")(?!\w)|(?<![A-Za-z0-9_])(?:\.net|c\+\+|c#)(?![A-Za-z0-9_+#])",
+    re.IGNORECASE,
+)
+
+# Short abbreviations matched case-sensitively with word boundaries so prose
+# words like "it", "ai", "bi", "ml" never produce false positives.
+_STRONG_IT_SHORT = re.compile(
+    r"\b(?:IT|AI|BI|ML|NLP|QA|SQA|DBA|ERP|D365|SOC|GRC|SRE|UI|UX|M365|ROR|ETL|SaaS)\b"
+)
+
+# 3. Clear non-IT exclusions (checked only when no strong IT signal matched).
+_NON_IT_EXCLUSION = re.compile(
+    r"\b(sales|marketing|account executive|account manager|business development|"
+    r"business developer|bd coordination|recruiter|recruitment|talent acquisition|"
+    r"talent development|human resources|hr generalist|people operations|"
+    r"accountant|accounting|finance|financial analyst|fp&a|ar/ap|billing|"
+    r"revenue and pricing|payroll|audit|tax consultant|legal counsel|legal associate|"
+    r"public relations|brand partnerships|brand ambassador|digital advertising|"
+    r"ppc|seo specialist|social media|content creator|content writer|copywriter|"
+    r"graphic designer|electrical|management trainee|resource allocation|"
+    r"executive assistant|admin officer|office coordinator|operations specialist|"
+    r"operations manager|supply chain|procurement|call center|"
+    r"customer support representative|client experience|learning specialist|"
+    r"driver|interior)\b",
+    re.IGNORECASE,
+)
+_NON_IT_EXCLUSION_SHORT = re.compile(r"\bHR\b")
 
 
 def _lock_is_available(
@@ -315,7 +364,22 @@ def _try_auto_resolve(
 
 
 def _is_it_job(job: NormalizedJob) -> bool:
-    return not _IT_EXCLUSION.search(job.title)
+    """Keep confidently IT jobs and ambiguous roles; drop confidently non-IT jobs.
+
+    Order:
+    1. Explicit non-job / non-IT override phrase -> drop (even if weak IT words appear).
+    2. Strong IT title signal (including safe case-sensitive short terms) -> keep.
+    3. Clear non-IT term -> drop.
+    4. Otherwise -> keep.
+    """
+    title = job.title
+    if _NON_IT_OVERRIDE.search(title):
+        return False
+    if _STRONG_IT.search(title) or _STRONG_IT_SHORT.search(title):
+        return True
+    return not (
+        _NON_IT_EXCLUSION.search(title) or _NON_IT_EXCLUSION_SHORT.search(title)
+    )
 
 
 def _with_source_identity(
@@ -368,6 +432,7 @@ def _source_result_failure(
     attempts: list[dict[str, Any]],
     reason: str,
     duration_ms: int,
+    filtered_out_count: int | None = None,
 ) -> dict[str, Any]:
     blocked = any(attempt.get("status") == "blocked_by_robots" for attempt in attempts)
     source.consecutive_failures += 1
@@ -384,6 +449,7 @@ def _source_result_failure(
         "jobs_found": 0,
         "jobs_new": 0,
         "jobs_updated": 0,
+        "filtered_out_count": filtered_out_count,
         "duration_ms": duration_ms,
         "blocked_by_robots": blocked,
         "needs_attention": True,
@@ -458,6 +524,7 @@ def _run_source(
 
     _, attempts = _try_auto_resolve(db, client, source)
     last_error = "No adapter returned any jobs"
+    last_filtered_out: int | None = None
     source_key = source.source_key
     source_payload = {"name": source.name, **source.config}
 
@@ -479,7 +546,10 @@ def _run_source(
                 if warning.startswith("blocked_by_robots:")
             )
             accepted = [job for job in fetched.jobs if _is_it_job(job)]
+            filtered_out_count = len(fetched.jobs) - len(accepted)
             if not accepted:
+                if fetched.jobs:
+                    last_filtered_out = filtered_out_count
                 raise SourceFetchError(
                     "Adapter returned zero IT-domain jobs; trying the next adapter"
                 )
@@ -520,6 +590,7 @@ def _run_source(
                 "jobs_found": persisted.found,
                 "jobs_new": persisted.new,
                 "jobs_updated": persisted.updated,
+                "filtered_out_count": filtered_out_count,
                 "duration_ms": duration_ms,
                 "blocked_by_robots": any(
                     attempt.get("status") == "blocked_by_robots"
@@ -581,7 +652,13 @@ def _run_source(
             db.rollback()
 
     duration_ms = int((time.monotonic() - started) * 1000)
-    result = _source_result_failure(source, attempts, last_error, duration_ms)
+    result = _source_result_failure(
+        source,
+        attempts,
+        last_error,
+        duration_ms,
+        filtered_out_count=last_filtered_out,
+    )
     db.commit()
     logger.warning(
         "Aggregation source=%s status=%s duration_ms=%d errors=%d reason=%s",

@@ -208,7 +208,7 @@ def test_analytics_empty_data_and_no_pii(client, db_session):
     scraper = client.get("/admin/analytics/scraper-health")
     assert scraper.status_code == 200
     hb = scraper.json()
-    assert "filtered_out_count" in hb["missing_fields"]
+    assert isinstance(hb["missing_fields"], list)
     assert hb["total_sources"] == len(hb["sources"])
     assert admin.email not in scraper.text
 
@@ -715,6 +715,81 @@ def test_skills_ordering_keeps_oversupplied_before_limit(client, db_session):
     assert body["items"][2]["supply"] == 3
     assert body["items"][2]["demand"] == 0
     assert body["items"][2]["gap"] == -3
+
+
+def test_scraper_health_returns_latest_filtered_out_count(client, db_session):
+    admin = _make_user(db_session, role=Role.admin)
+    _login(client, admin.email)
+
+    key_new = f"src-fc-new-{_uid()}"
+    key_old = f"src-fc-old-{_uid()}"
+    db_session.add_all(
+        [
+            AggregationSourceRecord(
+                source_key=key_new,
+                name="Tracked Source",
+                enabled=True,
+                adapters=[{"type": "html_list", "listing_url": "https://a.test/jobs"}],
+                config={},
+            ),
+            AggregationSourceRecord(
+                source_key=key_old,
+                name="Legacy Run Source",
+                enabled=True,
+                adapters=[{"type": "html_list", "listing_url": "https://b.test/jobs"}],
+                config={},
+            ),
+        ]
+    )
+
+    now = datetime.now(UTC)
+    # Older run has filtered_out_count=9 for key_new, and no key for key_old.
+    db_session.add_all(
+        [
+            AggregationRun(
+                status="completed",
+                trigger="scheduled",
+                requested_sources=[],
+                source_results=[
+                    {
+                        "source_id": key_new,
+                        "status": "succeeded",
+                        "filtered_out_count": 9,
+                    },
+                    {
+                        "source_id": key_old,
+                        "status": "succeeded",
+                    },
+                ],
+                imported_count=1,
+                completed_at=now - timedelta(hours=3),
+            ),
+            # Latest run updates key_new to filtered_out_count=3; omits key_old.
+            AggregationRun(
+                status="completed",
+                trigger="manual",
+                requested_sources=[],
+                source_results=[
+                    {
+                        "source_id": key_new,
+                        "status": "succeeded",
+                        "filtered_out_count": 3,
+                    }
+                ],
+                imported_count=1,
+                completed_at=now - timedelta(minutes=10),
+            ),
+        ]
+    )
+    db_session.commit()
+
+    res = client.get("/admin/analytics/scraper-health")
+    assert res.status_code == 200
+    body = res.json()
+    by_key = {s["source_key"]: s for s in body["sources"]}
+    assert by_key[key_new]["filtered_out_count"] == 3
+    assert by_key[key_old]["filtered_out_count"] is None
+    assert "filtered_out_count" in body["missing_fields"]
 
 
 # --- skill extractor unit edge cases ---
