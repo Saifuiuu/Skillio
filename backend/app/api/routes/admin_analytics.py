@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select
+from sqlalchemy import case, func, literal_column, select, text
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_role
@@ -36,7 +36,17 @@ require_admin = require_role("admin")
 
 _UNCATEGORIZED = "Uncategorized"
 _ALLOWED_DAYS = frozenset({7, 30, 90})
+_RECENT_RUNS_LIMIT = 50
 _SCRAPER_MISSING_FIELDS = ["filtered_out_count"]
+
+
+def _entry_error_count(entry: dict) -> int:
+    failed_attempts = entry.get("adapters_failed")
+    if isinstance(failed_attempts, list) and failed_attempts:
+        return len(failed_attempts)
+    if entry.get("status") in ("needs_attention", "blocked_by_robots"):
+        return 1
+    return 0
 
 
 def _source_health_status(
@@ -160,7 +170,7 @@ def get_skills_analytics(
 ) -> SkillsAnalyticsOut:
     """Skill supply vs demand gap using platform jobs and parsed active candidate CVs.
 
-    Ordered deterministically by demand DESC, supply DESC, skill ASC.
+    Ordered deterministically by max(supply, demand) DESC, demand DESC, skill ASC.
     """
     supply_by_skill: dict[str, set[uuid.UUID]] = defaultdict(set)
     resume_rows = db.execute(
@@ -214,7 +224,9 @@ def get_skills_analytics(
             )
         )
 
-    ranked.sort(key=lambda item: (-item.demand, -item.supply, item.skill))
+    ranked.sort(
+        key=lambda item: (-max(item.supply, item.demand), -item.demand, item.skill)
+    )
 
     return SkillsAnalyticsOut(
         source="platform",
@@ -261,16 +273,22 @@ def get_scraper_health(
             job_counts[board] = int(count)
 
     last_success: dict[str, datetime] = {}
-    error_counts: dict[str, int] = defaultdict(int)
+    error_counts: dict[str, int] = {}
     if sources:
-        runs = db.execute(
+        source_key_set = set(source_keys)
+        run_ts_expr = func.coalesce(
+            AggregationRun.completed_at, AggregationRun.created_at
+        )
+        recent_runs = db.execute(
             select(
                 AggregationRun.source_results,
                 AggregationRun.completed_at,
                 AggregationRun.created_at,
             )
+            .order_by(run_ts_expr.desc(), AggregationRun.created_at.desc())
+            .limit(_RECENT_RUNS_LIMIT)
         ).all()
-        for source_results, completed_at, created_at in runs:
+        for source_results, completed_at, created_at in recent_runs:
             if not isinstance(source_results, list):
                 continue
             run_ts = completed_at or created_at
@@ -278,17 +296,44 @@ def get_scraper_health(
                 if not isinstance(entry, dict):
                     continue
                 source_id = entry.get("source_id")
-                if not isinstance(source_id, str) or not source_id:
+                if (
+                    not isinstance(source_id, str)
+                    or source_id not in source_key_set
+                ):
                     continue
-                if entry.get("status") == "succeeded" and run_ts is not None:
-                    prev = last_success.get(source_id)
-                    if prev is None or run_ts > prev:
-                        last_success[source_id] = run_ts
-                failed_attempts = entry.get("adapters_failed")
-                if isinstance(failed_attempts, list) and failed_attempts:
-                    error_counts[source_id] += len(failed_attempts)
-                elif entry.get("status") in ("needs_attention", "blocked_by_robots"):
-                    error_counts[source_id] += 1
+                # Only count errors from the most recent run that includes this source.
+                if source_id not in error_counts:
+                    error_counts[source_id] = _entry_error_count(entry)
+                if (
+                    source_id not in last_success
+                    and entry.get("status") == "succeeded"
+                    and run_ts is not None
+                ):
+                    last_success[source_id] = run_ts
+
+        # Fallback query for sources whose last successful run is older than the window.
+        missing_success_keys = [k for k in source_keys if k not in last_success]
+        if missing_success_keys:
+            safe_results = case(
+                (
+                    func.jsonb_typeof(AggregationRun.source_results) == "array",
+                    AggregationRun.source_results,
+                ),
+                else_=text("'[]'::jsonb"),
+            )
+            elem = func.jsonb_array_elements(safe_results).alias("elem")
+            source_id_col = literal_column("elem->>'source_id'")
+            for source_id, max_ts in db.execute(
+                select(source_id_col, func.max(run_ts_expr))
+                .select_from(AggregationRun, elem)
+                .where(
+                    text("elem->>'status' = 'succeeded'"),
+                    source_id_col.in_(missing_success_keys),
+                )
+                .group_by(source_id_col)
+            ).all():
+                if isinstance(source_id, str) and max_ts is not None:
+                    last_success[source_id] = max_ts
 
     items = [
         ScraperSourceHealthOut(

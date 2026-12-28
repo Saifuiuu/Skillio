@@ -532,3 +532,185 @@ def test_scraper_health_reports_stored_fields_and_missing_filtered_count(
     assert fail_src["consecutive_failures"] == 2
     assert fail_src["last_successful_run_at"] is None
     assert fail_src["filtered_out_count"] is None
+
+
+def test_scraper_health_error_count_latest_run_and_old_last_success(
+    client, db_session
+):
+    admin = _make_user(db_session, role=Role.admin)
+    _login(client, admin.email)
+
+    key_recovered = f"src-rec-{_uid()}"
+    key_still_failing = f"src-old-{_uid()}"
+    db_session.add_all(
+        [
+            AggregationSourceRecord(
+                source_key=key_recovered,
+                name="Recovered Source",
+                enabled=True,
+                adapters=[{"type": "workable", "account": "rec"}],
+                config={},
+                needs_attention=False,
+                consecutive_failures=0,
+            ),
+            AggregationSourceRecord(
+                source_key=key_still_failing,
+                name="Old Success Source",
+                enabled=True,
+                adapters=[{"type": "html_list", "listing_url": "https://example.com"}],
+                config={},
+                needs_attention=True,
+                attention_reason="Timeout",
+                consecutive_failures=3,
+            ),
+        ]
+    )
+
+    now = datetime.now(UTC)
+    old_success_ts = now - timedelta(days=30)
+
+    # Very old run where key_still_failing succeeded (outside latest 50 runs window).
+    db_session.add(
+        AggregationRun(
+            status="completed",
+            trigger="scheduled",
+            requested_sources=[{"source_id": key_still_failing}],
+            source_results=[
+                {
+                    "source_id": key_still_failing,
+                    "status": "succeeded",
+                    "adapters_failed": [],
+                }
+            ],
+            imported_count=5,
+            completed_at=old_success_ts,
+        )
+    )
+
+    # Older failed run for key_recovered with 2 errors.
+    db_session.add(
+        AggregationRun(
+            status="failed",
+            trigger="scheduled",
+            requested_sources=[
+                {"source_id": key_recovered},
+                {"source_id": key_still_failing},
+            ],
+            source_results=[
+                {
+                    "source_id": key_recovered,
+                    "status": "needs_attention",
+                    "adapters_failed": [
+                        {"adapter": "workable", "status": "failed"},
+                        {"adapter": "html_list", "status": "failed"},
+                    ],
+                },
+                {
+                    "source_id": key_still_failing,
+                    "status": "needs_attention",
+                    "adapters_failed": [
+                        {"adapter": "html_list", "status": "failed"},
+                        {"adapter": "playwright", "status": "failed"},
+                    ],
+                },
+            ],
+            imported_count=0,
+            completed_at=now - timedelta(days=10),
+        )
+    )
+
+    # Push 51 newer runs so old_success_ts falls strictly outside the 50-run window.
+    newer_runs = []
+    for i in range(51):
+        ts = now - timedelta(minutes=60 - i)
+        if i == 49:
+            # Most recent run that includes key_recovered: clean success (0 errors).
+            source_results = [
+                {
+                    "source_id": key_recovered,
+                    "status": "succeeded",
+                    "adapters_failed": [],
+                },
+                {
+                    "source_id": key_still_failing,
+                    "status": "needs_attention",
+                    "adapters_failed": [
+                        {"adapter": "html_list", "status": "failed"},
+                    ],
+                },
+            ]
+        else:
+            # Latest run omits both sources -> must NOT reset error_count to 0.
+            source_results = [
+                {
+                    "source_id": "unrelated-source",
+                    "status": "succeeded",
+                    "adapters_failed": [],
+                }
+            ]
+        newer_runs.append(
+            AggregationRun(
+                status="completed",
+                trigger="manual",
+                requested_sources=[],
+                source_results=source_results,
+                imported_count=0,
+                completed_at=ts,
+            )
+        )
+    db_session.add_all(newer_runs)
+    db_session.commit()
+
+    res = client.get("/admin/analytics/scraper-health")
+    assert res.status_code == 200
+    by_key = {s["source_key"]: s for s in res.json()["sources"]}
+
+    rec = by_key[key_recovered]
+    assert rec["error_count"] == 0
+    assert rec["last_successful_run_at"] is not None
+
+    old = by_key[key_still_failing]
+    # Only the 1 error from the most recent run including this source, not 2 + 1 = 3.
+    assert old["error_count"] == 1
+    assert old["last_successful_run_at"] is not None
+    returned_ts = datetime.fromisoformat(old["last_successful_run_at"])
+    assert abs((returned_ts - old_success_ts).total_seconds()) < 1
+
+
+def test_skills_ordering_keeps_oversupplied_before_limit(client, db_session):
+    admin = _make_user(db_session, role=Role.admin)
+    _login(client, admin.email)
+
+    emp = _make_user(db_session, role=Role.employer)
+    uid = _uid()
+    oversupplied = f"oversup-{uid}"
+    tied_alpha = f"a-tied-{uid}"
+    tied_beta = f"b-tied-{uid}"
+    demanded_low = f"demlow-{uid}"
+
+    # 3 active candidates have oversupplied (supply=3, demand=0, max=3)
+    for _ in range(3):
+        cand = _make_user(db_session, role=Role.candidate, status=UserStatus.active)
+        _make_resume(db_session, cand, skills=[oversupplied, tied_alpha, tied_beta])
+
+    # 2 open jobs demand tied_alpha (supply=3, demand=2, max=3) and tied_beta (max=3)
+    # 1 open job demands demanded_low (supply=0, demand=1, max=1)
+    _make_job(db_session, emp, status=JobStatus.active, skills=[tied_alpha, tied_beta])
+    _make_job(db_session, emp, status=JobStatus.active, skills=[tied_alpha, tied_beta])
+    _make_job(db_session, emp, status=JobStatus.active, skills=[demanded_low])
+
+    res = client.get("/admin/analytics/skills?limit=3")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["limit"] == 3
+    assert body["total_skills"] >= 4
+    # Order: max(supply, demand) DESC, demand DESC, skill ASC
+    # tied_alpha (max=3, demand=2), tied_beta (max=3, demand=2), oversupplied (max=3, demand=0)
+    assert [item["skill"] for item in body["items"]] == [
+        tied_alpha,
+        tied_beta,
+        oversupplied,
+    ]
+    assert body["items"][2]["supply"] == 3
+    assert body["items"][2]["demand"] == 0
+    assert body["items"][2]["gap"] == -3
