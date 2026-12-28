@@ -85,6 +85,8 @@ def _adapter_is_resolved(adapter: dict[str, Any]) -> bool:
         return bool(adapter.get("subdomain"))
     if adapter_type == "xhr_json":
         return bool(adapter.get("endpoint") and adapter.get("mapping"))
+    if adapter_type == "paged_json_post":
+        return bool(adapter.get("endpoint") and adapter.get("mapping"))
     if adapter_type == "html_list":
         return bool(adapter.get("listing_url"))
     if adapter_type == "jsonld":
