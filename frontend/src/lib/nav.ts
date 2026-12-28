@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import {
+  BarChart3,
   Briefcase,
   Building2,
   CalendarDays,
@@ -72,6 +73,7 @@ export const NAV_BY_ROLE: Record<Role, NavItem[]> = {
       icon: ShieldCheck,
     },
     { href: "/admin/job-aggregation", label: "Job aggregation", enabled: true, icon: Rss },
+    { href: "/admin/analytics", label: "Analytics", enabled: true, icon: BarChart3 },
     { href: "/jobs", label: "Jobs", enabled: false, icon: Briefcase },
   ],
 };
