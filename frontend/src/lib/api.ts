@@ -841,3 +841,92 @@ export function listAggregatedJobs(params: {
     `/aggregated-jobs${toQuery(params as Record<string, string | number | undefined | null>)}`
   );
 }
+
+// --- Admin analytics (read-only, aggregate-only) ---
+
+export type AnalyticsDaysFilter = 7 | 30 | 90;
+
+export type AnalyticsOverview = {
+  total_users: number;
+  users_by_role: Record<string, number>;
+  users_by_status: Record<string, number>;
+  total_platform_jobs: number;
+  jobs_by_status: Record<string, number>;
+  total_applications: number;
+  active_resumes: number;
+};
+
+export type AnalyticsCategoryCount = {
+  category: string;
+  count: number;
+};
+
+export type ApplicationsAnalytics = {
+  days: number | null;
+  total_applications: number;
+  by_status: Record<string, number>;
+  by_category: AnalyticsCategoryCount[];
+};
+
+export type SkillSupplyDemand = {
+  skill: string;
+  supply: number;
+  demand: number;
+  gap: number;
+};
+
+export type SkillsAnalytics = {
+  source: "platform";
+  limit: number;
+  total_skills: number;
+  items: SkillSupplyDemand[];
+};
+
+export type ScraperSourceHealthStatus =
+  | "healthy"
+  | "needs_attention"
+  | "needs_config"
+  | "disabled"
+  | "paused";
+
+export type ScraperSourceHealth = {
+  source_key: string;
+  name: string;
+  status: ScraperSourceHealthStatus;
+  enabled: boolean;
+  is_paused: boolean;
+  needs_config: boolean;
+  needs_attention: boolean;
+  attention_reason: string | null;
+  consecutive_failures: number;
+  last_successful_run_at: string | null;
+  job_count: number;
+  error_count: number;
+  filtered_out_count: number | null;
+};
+
+export type ScraperHealth = {
+  total_sources: number;
+  missing_fields: string[];
+  sources: ScraperSourceHealth[];
+};
+
+export function getAdminAnalyticsOverview() {
+  return authed<AnalyticsOverview>("/admin/analytics/overview");
+}
+
+export function getAdminApplicationsAnalytics(days?: AnalyticsDaysFilter) {
+  return authed<ApplicationsAnalytics>(
+    `/admin/analytics/applications${toQuery({ days })}`
+  );
+}
+
+export function getAdminSkillsAnalytics(limit = 15) {
+  return authed<SkillsAnalytics>(
+    `/admin/analytics/skills${toQuery({ limit })}`
+  );
+}
+
+export function getAdminScraperHealth() {
+  return authed<ScraperHealth>("/admin/analytics/scraper-health");
+}
