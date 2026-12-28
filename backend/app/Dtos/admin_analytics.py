@@ -33,8 +33,11 @@ class SkillSupplyDemandOut(BaseModel):
     gap: int
 
 
+SkillsSource = Literal["platform", "all", "scraped"]
+
+
 class SkillsAnalyticsOut(BaseModel):
-    source: Literal["platform"] = "platform"
+    source: SkillsSource = "platform"
     limit: int
     total_skills: int
     items: list[SkillSupplyDemandOut]

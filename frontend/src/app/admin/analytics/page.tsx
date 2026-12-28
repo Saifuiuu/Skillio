@@ -16,6 +16,7 @@ import {
   type ApplicationsAnalytics,
   type ScraperHealth,
   type SkillsAnalytics,
+  type SkillsSource,
 } from "@/lib/api";
 import ApplicationsSection, { type DaysRangeKey } from "./ApplicationsSection";
 import OverviewSection from "./OverviewSection";
@@ -42,6 +43,7 @@ export default function AdminAnalyticsPage() {
   const [appsLoading, setAppsLoading] = useState(true);
   const [appsError, setAppsError] = useState<string | null>(null);
 
+  const [skillSource, setSkillSource] = useState<SkillsSource>("platform");
   const [skillLimit, setSkillLimit] = useState(15);
   const [skills, setSkills] = useState<SkillsAnalytics | null>(null);
   const [skillsLoading, setSkillsLoading] = useState(true);
@@ -74,10 +76,10 @@ export default function AdminAnalyticsPage() {
       .finally(() => setAppsLoading(false));
   }, []);
 
-  const loadSkills = useCallback((nextLimit: number) => {
+  const loadSkills = useCallback((nextLimit: number, nextSource: SkillsSource) => {
     setSkillsLoading(true);
     setSkillsError(null);
-    return getAdminSkillsAnalytics(nextLimit)
+    return getAdminSkillsAnalytics(nextLimit, nextSource)
       .then((res) => setSkills(res))
       .catch(() => setSkillsError("Could not load skill supply and demand data."))
       .finally(() => setSkillsLoading(false));
@@ -141,7 +143,7 @@ export default function AdminAnalyticsPage() {
   useEffect(() => {
     if (user?.role !== "admin") return;
     let active = true;
-    getAdminSkillsAnalytics(skillLimit)
+    getAdminSkillsAnalytics(skillLimit, skillSource)
       .then((res) => {
         if (active) setSkills(res);
       })
@@ -154,12 +156,18 @@ export default function AdminAnalyticsPage() {
     return () => {
       active = false;
     };
-  }, [skillLimit, user]);
+  }, [skillLimit, skillSource, user]);
 
   function handleRangeChange(next: DaysRangeKey) {
     setRange(next);
     setAppsLoading(true);
     setAppsError(null);
+  }
+
+  function handleSkillSourceChange(next: SkillsSource) {
+    setSkillSource(next);
+    setSkillsLoading(true);
+    setSkillsError(null);
   }
 
   function handleLimitChange(next: number) {
@@ -172,7 +180,7 @@ export default function AdminAnalyticsPage() {
     void Promise.all([
       loadOverview(),
       loadApplications(range),
-      loadSkills(skillLimit),
+      loadSkills(skillLimit, skillSource),
       loadScraper(),
     ]);
   }
@@ -230,11 +238,13 @@ export default function AdminAnalyticsPage() {
 
         <SkillsSection
           data={skills}
+          source={skillSource}
+          onSourceChange={handleSkillSourceChange}
           limit={skillLimit}
           onLimitChange={handleLimitChange}
           loading={skillsLoading}
           error={skillsError}
-          onRetry={() => void loadSkills(skillLimit)}
+          onRetry={() => void loadSkills(skillLimit, skillSource)}
         />
 
         <ScraperHealthSection
