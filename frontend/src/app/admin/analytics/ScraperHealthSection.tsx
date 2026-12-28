@@ -79,7 +79,7 @@ export default function ScraperHealthSection({
                   <th className="px-3 py-2.5 text-right">Jobs</th>
                   <th className="px-3 py-2.5 text-right">Errors (latest run)</th>
                   <th className="px-3 py-2.5">Last successful run</th>
-                  <th className="py-2.5 pl-3 text-right">Filtered out</th>
+                  <th className="py-2.5 pl-3 text-right">Filtered out (latest run)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/70">
@@ -135,7 +135,7 @@ export default function ScraperHealthSection({
           </div>
           {data.missing_fields.includes("filtered_out_count") && (
             <p className="mt-3 text-xs text-muted-foreground">
-              Filtered-out counts are not stored by the current aggregation database schema.
+              Filtered-out counts show &ldquo;Not tracked&rdquo; for sources without a recent run recording this metric.
             </p>
           )}
         </SurfaceCard>

@@ -705,3 +705,151 @@ def test_tenpearls_enabled_with_needs_config_still_runs_and_resolves(
     assert record.enabled is True
     assert record.adapters[0]["type"] == "greenhouse"
     assert record.adapters[0]["board"] == "10pearls"
+
+
+def test_it_filter_false_positives_negatives_overrides_and_short_terms():
+    from app.services.job_aggregation.adapters import NormalizedJob
+
+    def check(title: str) -> bool:
+        return engine._is_it_job(
+            NormalizedJob(
+                provider="test",
+                board="test",
+                external_id="1",
+                title=title,
+                company_name="Test",
+                description="",
+                location="Lahore",
+                apply_url="https://example.com/1",
+            )
+        )
+
+    # Previously wrongly dropped IT roles -> now KEPT
+    for title in (
+        "Technical Recruiter (IT)",
+        "HR Tech Product Manager",
+        "Marketing Automation Engineer",
+        "Management Trainee - Software Engineering",
+        "Management Trainee Officer - IT",
+        "Electrical & Embedded Firmware Engineer",
+        "Device Driver Engineer",
+        "Linux Driver Developer",
+        "Accountant - ERP Systems",
+        "Sales Engineer (SaaS)",
+        "Technical Account Manager",
+        "Senior Financial Systems Analyst – NetSuite",
+    ):
+        assert check(title) is True, f"Expected IT role to be kept: {title}"
+
+    # Required borderline roles -> KEPT
+    for title in (
+        "Business Analyst",
+        "Product Manager",
+        "Delivery Manager",
+        "Delivery Director",
+        "Implementation Specialist",
+        "Customer Implementation Specialist",
+    ):
+        assert check(title) is True, f"Expected borderline role to be kept: {title}"
+
+    # Previously wrongly kept non-IT roles & overrides -> now DROPPED
+    for title in (
+        "Client Partner",
+        "Senior Client Partner - AI Solutions",
+        "Video Editor & Videographer",
+        "Video Editor - AI Tools",
+        "Data Entry Operator",
+        "Data Entry - IT Support",
+        "Childcare Assistant",
+        "Front Desk Officer",
+        "AR/AP Analyst",
+        "Billing & AR Associate",
+        "FP&A Analyst",
+        "Financial Analyst",
+        "Revenue and Pricing Analyst",
+        "Payroll Adminsitrator (US & Canada)",
+        "PPC Specialist",
+        "Digital Advertising Analyst",
+        "Senior Content Writer",
+        "Brand Partnerships & Growth Executive",
+        "Talent Development Manager - Morning Shift",
+        "Devsinc Future Sync - 3rd Cohort",
+        "Office Boy",
+        "Driver",
+        "Company Driver",
+        "Electrical Engineer",
+        "Senior Electrical Engineer",
+        "HR Generalist",
+        "Digital Marketing Executive",
+    ):
+        assert check(title) is False, f"Expected non-IT role to be dropped: {title}"
+
+    # Short terms (it, ai, bi, hr) must not falsely rescue/drop via lowercase words
+    assert check("Make it happen - Office Coordinator") is False
+    assert check("Sales Lead - build relationships with clients") is False
+    assert check("Operations Manager (hr team)") is False
+
+
+def test_run_source_records_filtered_out_count(db_session, monkeypatch):
+    from app.models.aggregation import AggregationSourceRecord
+    from app.services.job_aggregation.adapters import NormalizedJob, SourceFetchResult
+
+    source = AggregationSourceRecord(
+        source_key="filter-count-src",
+        name="Filter Count Source",
+        enabled=True,
+        needs_config=False,
+        adapters=[{"type": "html_list", "listing_url": "https://fc.test/jobs/"}],
+        config={},
+    )
+    db_session.add(source)
+    db_session.commit()
+
+    def _job(ext_id: str, title: str) -> NormalizedJob:
+        return NormalizedJob(
+            provider="html_list",
+            board="filter-count-src",
+            external_id=ext_id,
+            title=title,
+            company_name="Filter Count Source",
+            description="desc",
+            location="Remote",
+            apply_url=f"https://fc.test/jobs/{ext_id}",
+        )
+
+    # 2 IT jobs kept, 2 confidently non-IT dropped -> filtered_out_count == 2
+    monkeypatch.setattr(
+        engine,
+        "fetch_configured_adapter",
+        lambda client, src, key, adapter: SourceFetchResult(
+            jobs=[
+                _job("1", "Software Engineer"),
+                _job("2", "DevOps Engineer"),
+                _job("3", "Front Desk Officer"),
+                _job("4", "Video Editor & Videographer"),
+            ],
+            complete_snapshot=True,
+        ),
+    )
+    with httpx.Client() as client:
+        res_ok = engine._run_source(db_session, client, source)
+    assert res_ok["status"] == "succeeded"
+    assert res_ok["jobs_found"] == 2
+    assert res_ok["filtered_out_count"] == 2
+
+    # All 2 jobs filtered out -> failure with filtered_out_count == 2
+    monkeypatch.setattr(
+        engine,
+        "fetch_configured_adapter",
+        lambda client, src, key, adapter: SourceFetchResult(
+            jobs=[
+                _job("5", "Childcare Assistant"),
+                _job("6", "Client Partner"),
+            ],
+            complete_snapshot=True,
+        ),
+    )
+    with httpx.Client() as client:
+        res_all_dropped = engine._run_source(db_session, client, source)
+    assert res_all_dropped["status"] == "needs_attention"
+    assert res_all_dropped["filtered_out_count"] == 2
