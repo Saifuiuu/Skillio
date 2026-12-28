@@ -280,7 +280,7 @@ def test_auto_detection_persists_resolved_ats_identifier(db_session, monkeypatch
     assert diagnostics == []
     assert persisted is not None
     assert persisted.adapters[0]["board"] == "example-board"
-    assert persisted.enabled is True
+    assert persisted.enabled is False
     assert persisted.needs_config is False
 
 
@@ -508,3 +508,200 @@ def test_later_successful_run_clears_stale_needs_attention_flag(
     assert source.attention_reason is None
     assert source.consecutive_failures == 0
     assert source.needs_config is False
+
+
+def test_disabled_source_never_runs_even_with_needs_config(db_session, monkeypatch):
+    from app.Dtos.aggregation import CompanySourceConfig
+    from app.models.aggregation import AggregationSourceRecord
+
+    disabled_cfg = CompanySourceConfig(
+        name="Disabled Co",
+        enabled=False,
+        needs_config=True,
+        auto_enable_on_resolve=True,
+        career_urls=["https://disabled.test/jobs/"],
+        adapters=[
+            {
+                "type": "xhr_json",
+                "endpoint": None,
+                "mapping": None,
+                "needs_config": True,
+            },
+            {
+                "type": "playwright",
+                "listing_url": "https://disabled.test/jobs/",
+                "selectors": None,
+                "needs_config": True,
+            },
+        ],
+    )
+    executed = []
+    monkeypatch.setattr(engine, "load_source_catalog", lambda: [disabled_cfg])
+    monkeypatch.setattr(
+        engine,
+        "execute_configured_run",
+        lambda run_id, source_keys: executed.append((run_id, source_keys)),
+    )
+
+    run_id = engine.run_configured_aggregation("manual")
+    assert run_id is None
+    assert executed == []
+
+    # Direct _run_source call must also refuse a disabled source with needs_config=True.
+    record = db_session.query(AggregationSourceRecord).filter_by(
+        source_key="disabled-co"
+    ).first()
+    if record is None:
+        record = AggregationSourceRecord(
+            source_key="disabled-co",
+            name="Disabled Co",
+            enabled=False,
+            needs_config=True,
+            auto_enable_on_resolve=True,
+            adapters=[
+                {
+                    "type": "playwright",
+                    "listing_url": "https://disabled.test/jobs/",
+                    "selectors": None,
+                    "needs_config": True,
+                }
+            ],
+            config={"career_urls": ["https://disabled.test/jobs/"]},
+        )
+        db_session.add(record)
+        db_session.commit()
+
+    detect_calls = []
+    monkeypatch.setattr(
+        engine,
+        "detect_ats_at_url",
+        lambda client, url: detect_calls.append(url) or [],
+    )
+    with httpx.Client() as client:
+        result = engine._run_source(db_session, client, record)
+
+    assert result["status"] == "disabled"
+    assert detect_calls == []
+
+
+def test_catalog_sync_does_not_reenable_disabled_source(db_session):
+    from app.Dtos.aggregation import CompanySourceConfig
+    from app.models.aggregation import AggregationSourceRecord
+
+    # Simulate an existing DB row that had been auto-enabled earlier.
+    existing = AggregationSourceRecord(
+        source_key="arbisoft",
+        name="Arbisoft",
+        enabled=True,
+        needs_config=True,
+        auto_enable_on_resolve=True,
+        adapters=[
+            {
+                "type": "xhr_json",
+                "endpoint": "https://arbisoft.test/api/jobs/",
+                "mapping": {"items_path": "results", "fields": {"id": "id", "title": "title"}},
+                "needs_config": False,
+                "auto_discovered": True,
+            },
+            {
+                "type": "playwright",
+                "listing_url": "https://arbisoft.test/careers/jobs/",
+                "selectors": None,
+                "needs_config": True,
+            },
+        ],
+        config={"career_urls": ["https://arbisoft.test/careers/jobs/"]},
+    )
+    db_session.add(existing)
+    db_session.commit()
+
+    catalog_entry = CompanySourceConfig(
+        name="Arbisoft",
+        enabled=False,
+        needs_config=True,
+        auto_enable_on_resolve=False,
+        career_urls=["https://arbisoft.test/careers/jobs/"],
+        adapters=[
+            {"type": "xhr_json", "endpoint": None, "mapping": None, "needs_config": True},
+            {
+                "type": "playwright",
+                "listing_url": "https://arbisoft.test/careers/jobs/",
+                "selectors": None,
+                "needs_config": True,
+            },
+        ],
+    )
+    synced = catalog.sync_source_catalog(db_session, [catalog_entry])
+    db_session.commit()
+
+    assert len(synced) == 1
+    assert synced[0].enabled is False
+    assert synced[0].auto_enable_on_resolve is False
+
+
+def test_tenpearls_enabled_with_needs_config_still_runs_and_resolves(
+    db_session, monkeypatch
+):
+    from app.models.aggregation import AggregationSourceRecord
+    from app.services.job_aggregation.adapters import NormalizedJob, SourceFetchResult
+
+    sources = catalog.load_source_catalog()
+    by_name = {s.name: s for s in sources}
+    assert by_name["Arbisoft"].enabled is False
+    assert by_name["Arbisoft"].auto_enable_on_resolve is False
+    assert by_name["10Pearls"].enabled is True
+    assert by_name["10Pearls"].auto_enable_on_resolve is False
+    assert by_name["Contour Software"].enabled is True
+    assert by_name["Contour Software"].auto_enable_on_resolve is False
+
+    executed_keys: list[str] = []
+    monkeypatch.setattr(engine, "load_source_catalog", lambda: [by_name["10Pearls"]])
+
+    def fake_execute(run_id, source_keys):
+        executed_keys.extend(source_keys)
+        engine.release_aggregation_lock()
+
+    monkeypatch.setattr(engine, "execute_configured_run", fake_execute)
+    run_id = engine.run_configured_aggregation("manual")
+    assert run_id is not None
+    assert executed_keys == ["10pearls"]
+
+    record = db_session.query(AggregationSourceRecord).filter_by(
+        source_key="10pearls"
+    ).one()
+    assert record.enabled is True
+    assert record.needs_config is True
+
+    monkeypatch.setattr(
+        engine,
+        "detect_ats_at_url",
+        lambda client, url: [{"type": "greenhouse", "board": "10pearls"}],
+    )
+    monkeypatch.setattr(
+        engine,
+        "fetch_configured_adapter",
+        lambda client, src, key, adapter: SourceFetchResult(
+            jobs=[
+                NormalizedJob(
+                    provider="greenhouse",
+                    board=key,
+                    external_id="gh-1",
+                    title="Software Engineer",
+                    company_name=src["name"],
+                    description="Build APIs",
+                    location="Karachi",
+                    apply_url="https://boards.greenhouse.io/10pearls/jobs/gh-1",
+                )
+            ],
+            complete_snapshot=True,
+        ),
+    )
+
+    with httpx.Client() as client:
+        result = engine._run_source(db_session, client, record)
+
+    db_session.refresh(record)
+    assert result["status"] == "succeeded"
+    assert record.enabled is True
+    assert record.adapters[0]["type"] == "greenhouse"
+    assert record.adapters[0]["board"] == "10pearls"

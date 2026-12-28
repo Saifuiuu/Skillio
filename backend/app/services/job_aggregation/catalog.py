@@ -132,9 +132,7 @@ def sync_source_catalog(
             resolved = any(_adapter_is_resolved(adapter) for adapter in record.adapters)
             record.needs_config = source.needs_config and not resolved
             record.auto_enable_on_resolve = source.auto_enable_on_resolve
-            record.enabled = source.enabled or (
-                source.auto_enable_on_resolve and resolved
-            )
+            record.enabled = source.enabled
             if resolved:
                 record.needs_attention = False
                 record.attention_reason = None

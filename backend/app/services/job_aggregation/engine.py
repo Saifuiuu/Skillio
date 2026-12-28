@@ -227,8 +227,6 @@ def _apply_discoveries(
     if changed:
         source.adapters = adapters
         source.needs_config = not any(_adapter_is_resolved(adapter) for adapter in adapters)
-        if source.auto_enable_on_resolve and not source.needs_config:
-            source.enabled = True
         source.needs_attention = False
         source.attention_reason = None
     return changed
@@ -360,8 +358,6 @@ def _save_discovered_adapter(
         adapter.get("needs_config") or not _adapter_is_resolved(adapter)
         for adapter in adapters
     )
-    if source.auto_enable_on_resolve:
-        source.enabled = True
     source.needs_attention = False
     source.attention_reason = None
     db.commit()
@@ -443,7 +439,7 @@ def _run_source(
             "is_paused": True,
             "error": source.attention_reason,
         }
-    if not source.enabled and not source.needs_config:
+    if not source.enabled:
         return {
             "source_id": source.source_key,
             "name": source.name,
@@ -513,8 +509,6 @@ def _run_source(
                 or not _adapter_is_resolved(adapter)
                 for adapter in source.adapters
             )
-            if source.auto_enable_on_resolve:
-                source.enabled = True
             db.commit()
             duration_ms = int((time.monotonic() - started) * 1000)
             result = {
@@ -705,7 +699,7 @@ def run_configured_aggregation(
         runnable = [
             source
             for source in records
-            if (source.enabled or source.needs_config) and not source.is_paused
+            if source.enabled and not source.is_paused
         ]
         if not runnable:
             db.commit()
