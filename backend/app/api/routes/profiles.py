@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_role
@@ -9,6 +10,7 @@ from app.Dtos.profiles import (
     EmployerProfileOut,
     EmployerProfileUpdate,
 )
+from app.models.job import Job
 from app.models.profiles import CandidateProfile, EmployerProfile
 from app.models.user import User
 from app.utils.name_validator import validate_full_name
@@ -97,6 +99,15 @@ def update_employer_profile(
         db.add(profile)
     for field, value in data.model_dump(exclude_unset=True).items():
         setattr(profile, field, value)
+
+    if profile.company_name and profile.company_name.strip():
+        clean_company = profile.company_name.strip()
+        profile.company_name = clean_company
+        db.execute(
+            update(Job)
+            .where(Job.employer_id == employer.id)
+            .values(company_name=clean_company)
+        )
 
     db.commit()
     db.refresh(profile)

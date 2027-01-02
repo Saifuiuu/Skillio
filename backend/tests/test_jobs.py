@@ -1,6 +1,7 @@
 """Jobs Tier-1: employer CRUD + public search/filters."""
 
 from app.core.security import hash_password
+from app.models.profiles import EmployerProfile
 from app.models.user import Role, User, UserStatus
 
 
@@ -33,6 +34,7 @@ def _make_employer(
     password: str = "Password1!",
     email_verified: bool = True,
     status: UserStatus = UserStatus.active,
+    company_name: str | None = "Skillio Labs",
 ):
     user = User(
         email=email,
@@ -43,6 +45,9 @@ def _make_employer(
         email_verified=email_verified,
     )
     db_session.add(user)
+    db_session.flush()
+    if company_name is not None:
+        db_session.add(EmployerProfile(user_id=user.id, company_name=company_name))
     db_session.commit()
     return user
 
@@ -110,7 +115,7 @@ def test_create_job_authz(client, db_session):
 
 
 def test_public_list_only_active_and_filters(client, db_session):
-    employer = _make_employer(db_session)
+    employer = _make_employer(db_session, company_name="Frontend Co")
     assert _login(client, employer.email).status_code == 204
 
     a = client.post(
@@ -272,3 +277,42 @@ def test_mine_and_pagination(client, db_session):
     assert len(public.json()["items"]) == 2
 
     assert client.get("/jobs", params={"page_size": 51}).status_code == 422
+
+
+def test_company_name_locked_to_employer_profile_and_syncs_on_update(
+    client, db_session
+):
+    # Employer without company_name cannot post a job.
+    empty_emp = _make_employer(
+        db_session, email="nocompany@example.com", company_name=None
+    )
+    assert _login(client, empty_emp.email).status_code == 204
+    blocked = client.post("/jobs", json=_job_payload(company_name="Spoofed Co"))
+    assert blocked.status_code == 400
+    assert "company profile" in blocked.json()["detail"].lower()
+
+    # Employer with company_name ignores spoofed payload on create and patch.
+    emp = _make_employer(
+        db_session, email="verified-co@example.com", company_name="Official Corp"
+    )
+    assert _login(client, emp.email).status_code == 204
+    created = client.post("/jobs", json=_job_payload(company_name="Fake Google"))
+    assert created.status_code == 201
+    job_id = created.json()["id"]
+    assert created.json()["company_name"] == "Official Corp"
+
+    patched = client.patch(
+        f"/jobs/{job_id}",
+        json={"title": "Updated Role", "company_name": "Hacked Co"},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["title"] == "Updated Role"
+    assert patched.json()["company_name"] == "Official Corp"
+
+    # Updating Company Profile automatically syncs all existing jobs for that employer.
+    prof_res = client.patch(
+        "/profiles/employer", json={"company_name": "  Renamed Corp  "}
+    )
+    assert prof_res.status_code == 200
+    assert prof_res.json()["company_name"] == "Renamed Corp"
+    assert client.get(f"/jobs/{job_id}").json()["company_name"] == "Renamed Corp"

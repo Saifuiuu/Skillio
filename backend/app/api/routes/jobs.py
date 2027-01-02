@@ -18,6 +18,7 @@ from app.Dtos.application import (
 from app.Dtos.job import JobCreate, JobOut, JobUpdate, PaginatedJobsOut
 from app.models.application import Application, ApplicationStatus
 from app.models.job import Job, JobCategory, JobSource, JobStatus, JobType, WorkMode
+from app.models.profiles import EmployerProfile
 from app.models.resume import ParseStatus, Resume
 from app.models.user import User, UserStatus
 from app.services.match_pipeline import score_matches
@@ -27,8 +28,21 @@ router = APIRouter(prefix="/jobs", tags=["jobs"])
 _MAX_PAGE_SIZE = 50
 
 
+def _get_employer_company_name(db: Session, employer: User) -> str:
+    profile = db.get(EmployerProfile, employer.id)
+    company = (profile.company_name or "").strip() if profile is not None else ""
+    if not company:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Set your company name in Company Profile before posting or editing jobs",
+        )
+    return company
+
+
 def _apply_job_update(job: Job, data: JobUpdate) -> None:
     payload = data.model_dump(exclude_unset=True)
+    # Company name is always managed through EmployerProfile, never per-job payload.
+    payload.pop("company_name", None)
     for key, value in payload.items():
         setattr(job, key, value)
 
@@ -56,10 +70,11 @@ def create_job(
     db: Session = Depends(get_db),
     employer: User = Depends(require_active_verified_employer),
 ):
+    company_name = _get_employer_company_name(db, employer)
     job = Job(
         employer_id=employer.id,
         title=data.title,
-        company_name=data.company_name,
+        company_name=company_name,
         description=data.description,
         location=data.location,
         job_type=data.job_type,
@@ -298,6 +313,9 @@ def update_job(
         )
 
     _apply_job_update(job, data)
+    profile = db.get(EmployerProfile, employer.id)
+    if profile is not None and profile.company_name and profile.company_name.strip():
+        job.company_name = profile.company_name.strip()
     db.commit()
     db.refresh(job)
     return job

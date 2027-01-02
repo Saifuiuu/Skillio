@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { FormEvent, KeyboardEvent, useState } from "react";
 import { buttonClass, inputClass } from "@/components/AuthCard";
 import { JOB_CATEGORIES, JOB_TYPES, WORK_MODES, normalizeSkillsInput } from "@/lib/jobs";
@@ -7,6 +8,7 @@ import type { JobWritePayload } from "@/lib/api";
 
 type JobFormProps = {
   initial?: Partial<JobWritePayload>;
+  lockedCompanyName?: string;
   submitLabel: string;
   onSubmit: (payload: JobWritePayload) => Promise<void>;
 };
@@ -28,8 +30,17 @@ const empty: JobWritePayload = {
   apply_url: null,
 };
 
-export default function JobForm({ initial, submitLabel, onSubmit }: JobFormProps) {
-  const [form, setForm] = useState<JobWritePayload>({ ...empty, ...initial });
+export default function JobForm({
+  initial,
+  lockedCompanyName,
+  submitLabel,
+  onSubmit,
+}: JobFormProps) {
+  const [form, setForm] = useState<JobWritePayload>({
+    ...empty,
+    ...initial,
+    ...(lockedCompanyName !== undefined ? { company_name: lockedCompanyName } : {}),
+  });
   const [skillDraft, setSkillDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -107,10 +118,22 @@ export default function JobForm({ initial, submitLabel, onSubmit }: JobFormProps
         <label className="mb-1 block text-sm font-medium">Company</label>
         <input
           required
-          className={inputClass}
-          value={form.company_name}
+          readOnly={lockedCompanyName !== undefined}
+          disabled={lockedCompanyName !== undefined}
+          aria-describedby={lockedCompanyName !== undefined ? "company-lock-note" : undefined}
+          className={`${inputClass} ${lockedCompanyName !== undefined ? "cursor-not-allowed bg-muted text-muted-foreground" : ""}`}
+          value={lockedCompanyName !== undefined ? lockedCompanyName : form.company_name}
           onChange={(e) => setField("company_name", e.target.value)}
         />
+        {lockedCompanyName !== undefined && (
+          <p id="company-lock-note" className="mt-1 text-xs text-muted-foreground">
+            Managed in your{" "}
+            <Link href="/employer/company" className="font-medium text-brand hover:underline">
+              Company Profile
+            </Link>
+            . Updating it there updates all your jobs automatically.
+          </p>
+        )}
       </div>
       <div>
         <label className="mb-1 block text-sm font-medium">Description</label>
