@@ -308,6 +308,32 @@ function RecommendationsContent() {
                         </div>
                       </div>
 
+                      {/* Signal breakdown summary */}
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/60 pt-3 text-xs text-muted-foreground tabular-nums">
+                        <span>
+                          Skills:{" "}
+                          <strong className="font-semibold text-foreground">
+                            {Math.round(job.match.skill_overlap * 100)}%
+                          </strong>
+                        </span>
+                        <span aria-hidden>·</span>
+                        <span>
+                          Experience:{" "}
+                          <strong className="font-semibold text-foreground">
+                            {Math.round(job.match.experience_fit * 100)}%
+                          </strong>
+                        </span>
+                        <span aria-hidden>·</span>
+                        <span>
+                          Semantic:{" "}
+                          <strong className="font-semibold text-foreground">
+                            {job.match.semantic_similarity !== null
+                              ? `${(job.match.semantic_similarity * 100).toFixed(1)}%`
+                              : "—"}
+                          </strong>
+                        </span>
+                      </div>
+
                       {/* Skills breakdown chips */}
                       <div className="space-y-2 border-t border-border/60 pt-3">
                         {topMatched.length > 0 && (

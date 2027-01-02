@@ -14,6 +14,7 @@ import {
   type Match,
 } from "@/lib/api";
 import MatchBadge from "./MatchBadge";
+import MatchBreakdownTable from "./MatchBreakdownTable";
 import MatchInfoNotice from "./MatchInfoNotice";
 import SkillGapPanel from "./SkillGapPanel";
 import MatchResumeSelector from "./MatchResumeSelector";
@@ -253,6 +254,9 @@ export default function JobMatchCard({ jobId }: JobMatchCardProps) {
         <span className="font-medium text-muted-foreground">Experience fit:</span>
         <span>{experienceNote}</span>
       </div>
+
+      {/* Score breakdown table */}
+      <MatchBreakdownTable match={match} />
 
       {/* Skills breakdown */}
       <SkillGapPanel
