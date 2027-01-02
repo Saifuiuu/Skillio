@@ -407,31 +407,31 @@ export default function Home() {
 
             <SurfaceCard className="space-y-2">
               <div className="flex items-center justify-between">
-                <Sparkles className="size-5 text-muted-foreground" />
-                <span className="rounded-full border border-border bg-muted px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                  Coming soon
+                <Sparkles className="size-5 text-brand" />
+                <span className="rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                  Live
                 </span>
               </div>
               <h3 className="text-sm font-semibold text-foreground">
                 Semantic Matching
               </h3>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                Understands related skills, tools, and technical experience beyond exact keyword matches.
+                Compares the meaning of your CV and job descriptions using embedding similarity when configured.
               </p>
             </SurfaceCard>
 
             <SurfaceCard className="space-y-2">
               <div className="flex items-center justify-between">
-                <FileCheck className="size-5 text-muted-foreground" />
-                <span className="rounded-full border border-border bg-muted px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                  Coming soon
+                <FileCheck className="size-5 text-brand" />
+                <span className="rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                  Live
                 </span>
               </div>
               <h3 className="text-sm font-semibold text-foreground">
                 ATS Resume Score
               </h3>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                Checks CV readability, section structure, and formatting against common applicant tracking systems.
+                Estimates CV alignment using skill coverage, job keywords, and resume section completeness.
               </p>
             </SurfaceCard>
 
