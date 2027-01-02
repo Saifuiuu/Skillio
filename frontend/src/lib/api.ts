@@ -440,6 +440,8 @@ export type Application = {
   status: ApplicationStatus;
   cover_note: string | null;
   withdraw_reason: string | null;
+  employer_note: string | null;
+  status_seen_at: string | null;
   created_at: string;
   updated_at: string;
   status_updated_at: string;
@@ -456,6 +458,7 @@ export type ApplicationEmployer = {
   status: ApplicationStatus;
   cover_note: string | null;
   withdraw_reason: string | null;
+  employer_note: string | null;
   created_at: string;
   updated_at: string;
   status_updated_at: string;
@@ -610,11 +613,22 @@ export function listJobApplications(
 
 export function updateApplicationStatus(
   applicationId: string,
-  status: EmployerApplicationStatus
+  status: EmployerApplicationStatus,
+  note?: string | null
 ) {
   return authed<ApplicationEmployer>(`/applications/${applicationId}/status`, {
     method: "PATCH",
-    body: JSON.stringify({ status }),
+    body: JSON.stringify({ status, note: note?.trim() || null }),
+  });
+}
+
+export function listApplicationUpdates() {
+  return authed<Application[]>("/applications/updates");
+}
+
+export function markApplicationSeen(applicationId: string) {
+  return authed<Application>(`/applications/${applicationId}/seen`, {
+    method: "PATCH",
   });
 }
 

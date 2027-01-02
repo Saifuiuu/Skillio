@@ -48,6 +48,12 @@ class ApplicationStatusUpdate(str, enum.Enum):
 
 class StatusUpdate(BaseModel):
     status: ApplicationStatusUpdate
+    note: str | None = Field(default=None, max_length=500)
+
+    @field_validator("note")
+    @classmethod
+    def strip_note(cls, v: str | None) -> str | None:
+        return _clean_optional_text(v)
 
 
 class ApplicationOut(BaseModel):
@@ -66,6 +72,8 @@ class ApplicationOut(BaseModel):
     status: ApplicationStatus
     cover_note: str | None = None
     withdraw_reason: str | None = None
+    employer_note: str | None = None
+    status_seen_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
     status_updated_at: datetime
@@ -86,6 +94,7 @@ class ApplicationEmployerOut(BaseModel):
     status: ApplicationStatus
     cover_note: str | None = None
     withdraw_reason: str | None = None
+    employer_note: str | None = None
     created_at: datetime
     updated_at: datetime
     status_updated_at: datetime
@@ -113,6 +122,7 @@ def _to_employer_out(
         status=application.status,
         cover_note=application.cover_note,
         withdraw_reason=application.withdraw_reason,
+        employer_note=application.employer_note,
         created_at=application.created_at,
         updated_at=application.updated_at,
         status_updated_at=application.status_updated_at,

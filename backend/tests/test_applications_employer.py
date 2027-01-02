@@ -437,3 +437,83 @@ def test_application_resume_download_owner_archive_and_filename(
 
     client.cookies.clear()
     assert client.get(f"/applications/{application.id}/resume").status_code == 401
+
+
+def test_status_feedback_note_updates_and_mark_seen(client, db_session, monkeypatch):
+    sent_emails: list[dict] = []
+
+    def fake_decision_email(**kwargs):
+        sent_emails.append(kwargs)
+
+    monkeypatch.setattr(
+        "app.api.routes.applications.send_application_decision_email",
+        fake_decision_email,
+    )
+
+    employer = _make_user(
+        db_session, email="feedback-employer@example.com", role=Role.employer
+    )
+    candidate = _make_user(
+        db_session, email="feedback-candidate@example.com", role=Role.candidate
+    )
+    other_candidate = _make_user(
+        db_session, email="feedback-other@example.com", role=Role.candidate
+    )
+    resume = _make_resume(
+        db_session, candidate_id=candidate.id, title="Backend CV"
+    )
+    job = _make_job(db_session, employer_id=employer.id, title="API Engineer")
+    application = _make_application(
+        db_session,
+        job_id=job.id,
+        candidate_id=candidate.id,
+        resume_id=resume.id,
+    )
+
+    # Candidate has no unseen updates while status is still 'applied'.
+    assert _login(client, candidate.email).status_code == 204
+    res = client.get("/applications/updates")
+    assert res.status_code == 200
+    assert res.json() == []
+
+    # Employer is blocked from candidate-only updates endpoint.
+    assert _login(client, employer.email).status_code == 204
+    assert client.get("/applications/updates").status_code == 403
+
+    # Employer marks application as rejected with a feedback note.
+    patch_res = client.patch(
+        f"/applications/{application.id}/status",
+        json={"status": "rejected", "note": "  Need more Docker experience.  "},
+    )
+    assert patch_res.status_code == 200, patch_res.text
+    assert patch_res.json()["employer_note"] == "Need more Docker experience."
+    assert len(sent_emails) == 1
+    assert sent_emails[0]["to"] == candidate.email
+    assert sent_emails[0]["job_title"] == "API Engineer"
+    assert sent_emails[0]["resume_title"] == "Backend CV"
+    assert sent_emails[0]["status_label"] == "Rejected"
+    assert sent_emails[0]["feedback_note"] == "Need more Docker experience."
+
+    # Candidate receives it in /applications/updates with job title, CV title, and note.
+    assert _login(client, candidate.email).status_code == 204
+    updates = client.get("/applications/updates")
+    assert updates.status_code == 200
+    items = updates.json()
+    assert len(items) == 1
+    assert items[0]["id"] == str(application.id)
+    assert items[0]["job_title"] == "API Engineer"
+    assert items[0]["resume_title"] == "Backend CV"
+    assert items[0]["status"] == "rejected"
+    assert items[0]["employer_note"] == "Need more Docker experience."
+    assert items[0]["status_seen_at"] is None
+
+    # Another candidate cannot mark someone else's update as seen.
+    assert _login(client, other_candidate.email).status_code == 204
+    assert client.patch(f"/applications/{application.id}/seen").status_code == 404
+
+    # Owner marks it seen; /applications/updates becomes empty.
+    assert _login(client, candidate.email).status_code == 204
+    seen_res = client.patch(f"/applications/{application.id}/seen")
+    assert seen_res.status_code == 200
+    assert seen_res.json()["status_seen_at"] is not None
+    assert client.get("/applications/updates").json() == []

@@ -98,6 +98,7 @@ function ApplicantsContent() {
     app: ApplicationEmployer;
     targetStatus: EmployerApplicationStatus;
   } | null>(null);
+  const [employerNote, setEmployerNote] = useState("");
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
 
@@ -193,13 +194,15 @@ function ApplicantsContent() {
 
   async function applyStatusChange(
     applicationId: string,
-    nextStatus: EmployerApplicationStatus
+    nextStatus: EmployerApplicationStatus,
+    note?: string
   ) {
     setUpdatingId(applicationId);
     setStatusError(null);
     try {
-      await updateApplicationStatus(applicationId, nextStatus);
+      await updateApplicationStatus(applicationId, nextStatus, note);
       setConfirmTarget(null);
+      setEmployerNote("");
       toast.success(`Status updated to ${labelApplicationStatus(nextStatus)}`);
       await loadApplicants();
     } catch (err) {
@@ -223,6 +226,7 @@ function ApplicantsContent() {
 
     // Confirm only for terminal transitions (selected or rejected)
     if (nextStatus === "selected" || nextStatus === "rejected") {
+      setEmployerNote("");
       setConfirmTarget({ app, targetStatus: nextStatus });
     } else {
       void applyStatusChange(app.id, nextStatus);
@@ -453,6 +457,13 @@ function ApplicantsContent() {
                       </div>
                     )}
 
+                    {app.employer_note && (
+                      <div className="mt-2 rounded-xl border border-border bg-muted/40 p-2.5 text-xs text-foreground/80">
+                        <span className="font-medium text-foreground">Feedback sent: </span>
+                        <span className="whitespace-pre-wrap">{app.employer_note}</span>
+                      </div>
+                    )}
+
                     {app.status === "withdrawn" && app.withdraw_reason && (
                       <p className="mt-2 text-xs text-muted-foreground italic">
                         Candidate withdrawal note: &ldquo;{app.withdraw_reason}&rdquo;
@@ -557,7 +568,10 @@ function ApplicantsContent() {
       <Sheet
         open={Boolean(confirmTarget)}
         onOpenChange={(open) => {
-          if (!open) setConfirmTarget(null);
+          if (!open) {
+            setConfirmTarget(null);
+            setEmployerNote("");
+          }
         }}
       >
         <SheetContent side="right" className="w-full sm:max-w-md p-6">
@@ -581,12 +595,40 @@ function ApplicantsContent() {
               Warning: <span className="font-medium text-foreground">{confirmTarget?.targetStatus}</span> is a terminal status. Once set, this decision cannot be undone or transitioned to another status.
             </p>
 
+            <div className="space-y-1.5">
+              <label
+                htmlFor="employer-feedback-note"
+                className="block text-xs font-medium text-foreground"
+              >
+                Message for candidate (optional)
+              </label>
+              <textarea
+                id="employer-feedback-note"
+                rows={4}
+                maxLength={500}
+                value={employerNote}
+                onChange={(e) => setEmployerNote(e.target.value)}
+                placeholder={
+                  confirmTarget?.targetStatus === "selected"
+                    ? "e.g. Congratulations! Our team will reach out with next steps."
+                    : "e.g. Thank you for applying. We are looking for more experience with Docker."
+                }
+                className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+              <p className="text-right text-[11px] text-muted-foreground">
+                {employerNote.length}/500
+              </p>
+            </div>
+
             <div className="pt-3 flex items-center justify-end gap-2">
               <Button
                 type="button"
                 variant="outline"
                 disabled={Boolean(updatingId)}
-                onClick={() => setConfirmTarget(null)}
+                onClick={() => {
+                  setConfirmTarget(null);
+                  setEmployerNote("");
+                }}
                 className="rounded-full"
               >
                 Cancel
@@ -603,7 +645,8 @@ function ApplicantsContent() {
                   if (confirmTarget) {
                     void applyStatusChange(
                       confirmTarget.app.id,
-                      confirmTarget.targetStatus
+                      confirmTarget.targetStatus,
+                      employerNote
                     );
                   }
                 }}

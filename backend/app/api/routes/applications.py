@@ -3,7 +3,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    status,
+)
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -11,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_role
 from app.core.database import get_db
+from app.core.email import send_application_decision_email
 from app.core.rate_limit import apply_limit, limiter
 from app.core.storage import resume_path
 from app.Dtos.application import (
@@ -66,6 +75,8 @@ def _application_out(
         status=application.status,
         cover_note=application.cover_note,
         withdraw_reason=application.withdraw_reason,
+        employer_note=application.employer_note,
+        status_seen_at=application.status_seen_at,
         created_at=application.created_at,
         updated_at=application.updated_at,
         status_updated_at=application.status_updated_at,
@@ -191,6 +202,7 @@ async def apply_to_job(
 def update_application_status(
     application_id: uuid.UUID,
     data: StatusUpdate,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     employer: User = Depends(require_employer),
 ):
@@ -222,9 +234,21 @@ def update_application_status(
 
     if application.status != target_status:
         application.status = target_status
+        application.employer_note = data.note
+        application.status_seen_at = None
         application.status_updated_at = datetime.now(UTC)
         db.commit()
         db.refresh(application)
+        if target_status in {ApplicationStatus.selected, ApplicationStatus.rejected}:
+            background_tasks.add_task(
+                send_application_decision_email,
+                to=candidate.email,
+                job_title=job.title,
+                company_name=job.company_name,
+                resume_title=resume.title,
+                status_label=target_status.value.capitalize(),
+                feedback_note=application.employer_note,
+            )
     return _employer_application_out(application, candidate, resume, job)
 
 
@@ -292,6 +316,58 @@ def list_my_applications(
     return PaginatedApplicationsOut(
         items=items, total=total, page=page, page_size=page_size
     )
+
+
+@router.get("/updates", response_model=list[ApplicationOut])
+def list_unseen_application_updates(
+    db: Session = Depends(get_db),
+    candidate: User = Depends(require_active_candidate),
+):
+    """Return candidate applications with unseen employer status changes."""
+    rows = db.execute(
+        select(Application, Job, Resume.title)
+        .join(Job, Job.id == Application.job_id)
+        .join(Resume, Resume.id == Application.resume_id)
+        .where(
+            Application.candidate_id == candidate.id,
+            Application.status.notin_(
+                [ApplicationStatus.applied, ApplicationStatus.withdrawn]
+            ),
+            Application.status_seen_at.is_(None),
+        )
+        .order_by(Application.status_updated_at.desc())
+        .limit(20)
+    ).all()
+    return [
+        _application_out(application, job, resume_title)
+        for application, job, resume_title in rows
+    ]
+
+
+@router.patch("/{application_id}/seen", response_model=ApplicationOut)
+def mark_application_update_seen(
+    application_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    candidate: User = Depends(require_active_candidate),
+):
+    """Mark an application's latest status update as seen by the candidate."""
+    row = db.execute(
+        select(Application, Job, Resume.title)
+        .join(Job, Job.id == Application.job_id)
+        .join(Resume, Resume.id == Application.resume_id)
+        .where(
+            Application.id == application_id,
+            Application.candidate_id == candidate.id,
+        )
+    ).first()
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Application not found")
+
+    application, job, resume_title = row
+    application.status_seen_at = datetime.now(UTC)
+    db.commit()
+    db.refresh(application)
+    return _application_out(application, job, resume_title)
 
 
 @router.get(
