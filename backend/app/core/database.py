@@ -7,8 +7,13 @@ from sqlalchemy.orm import DeclarativeBase, sessionmaker
 #the setting class we make for serilization and url modification                    
 from app.core.config import settings
 
-# Engine =   it will create connection with db and pool_pre_ping will check db before request and if connection id drop it will create new one
-engine = create_engine(settings.sqlalchemy_url, pool_pre_ping=True)
+# Engine = create connection pool; pool_pre_ping verifies connections before checkout,
+# and pool_recycle refreshes idle connections before Neon's ~5 min idle timeout.
+engine = create_engine(
+    settings.sqlalchemy_url,
+    pool_pre_ping=True,
+    pool_recycle=240,
+)
 
 # SessionLocal = it create a new session for every http request 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
