@@ -65,6 +65,11 @@ class Application(Base):
 
     cover_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     withdraw_reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    employer_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # NULL means the candidate has not dismissed/seen the latest employer status change.
+    status_seen_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

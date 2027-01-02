@@ -103,6 +103,22 @@ function ApplicationsListContent() {
   }, [user, loadApplications]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
+  useEffect(() => {
+    function handleSeen(e: Event) {
+      const id = (e as CustomEvent<{ id?: string }>).detail?.id;
+      if (!id) return;
+      const seenAt = new Date().toISOString();
+      setApplications((prev) =>
+        prev.map((app) =>
+          app.id === id ? { ...app, status_seen_at: seenAt } : app
+        )
+      );
+    }
+    window.addEventListener("skillio:application-seen", handleSeen);
+    return () =>
+      window.removeEventListener("skillio:application-seen", handleSeen);
+  }, []);
+
   const filteredApplications = useMemo(() => {
     if (activeTab === "all") return applications;
     if (activeTab === "active") {
@@ -270,10 +286,26 @@ function ApplicationsListContent() {
                       <span>CV: <span className="font-medium text-foreground">{app.resume_title}</span></span>
                     </div>
 
+                    {!app.status_seen_at &&
+                      app.status !== "applied" &&
+                      app.status !== "withdrawn" && (
+                        <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-brand">
+                          <span className="size-1.5 shrink-0 rounded-full bg-brand" aria-hidden />
+                          Status updated — you haven&apos;t marked this as read yet.
+                        </p>
+                      )}
+
                     {app.cover_note && (
                       <div className="mt-3 rounded-2xl bg-muted/50 p-3 text-xs text-foreground/80">
                         <span className="font-medium text-foreground block mb-0.5">Your cover note:</span>
                         <p className="whitespace-pre-wrap">{app.cover_note}</p>
+                      </div>
+                    )}
+
+                    {app.employer_note && (
+                      <div className="mt-3 rounded-2xl border border-border bg-muted/40 p-3 text-xs text-foreground/80">
+                        <span className="font-medium text-foreground block mb-0.5">Employer feedback:</span>
+                        <p className="whitespace-pre-wrap">{app.employer_note}</p>
                       </div>
                     )}
 
