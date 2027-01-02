@@ -37,6 +37,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
 import GettingStartedCard from "@/components/GettingStartedCard";
 import CandidateTopMatchesCard from "@/components/matching/CandidateTopMatchesCard";
+import DailyQuoteCard from "@/components/DailyQuoteCard";
 import { cn } from "@/lib/utils";
 
 type DashStats = {
@@ -249,6 +250,8 @@ export default function DashboardPage() {
         {user.role === "interviewer" &&
           "Your interview tools will appear here soon."}
       </p>
+
+      {user.role !== "admin" && <DailyQuoteCard role={user.role} />}
 
       {!user.full_name && !nameDismissed && (
         <div className="mt-5 rounded-3xl border border-border bg-card p-4 text-foreground shadow-sm">
