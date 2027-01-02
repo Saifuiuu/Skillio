@@ -22,7 +22,8 @@ def _normalize_skills(skills: list[str]) -> list[str]:
 
 class JobCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
-    company_name: str = Field(min_length=1, max_length=200)
+    # Ignored server-side; derived from EmployerProfile.company_name.
+    company_name: str | None = Field(default=None, max_length=200)
     description: str = Field(min_length=1)
     location: str = Field(min_length=1, max_length=200)
     job_type: JobType
@@ -41,10 +42,15 @@ class JobCreate(BaseModel):
     def normalize_skills(cls, v: list[str]) -> list[str]:
         return _normalize_skills(v)
 
-    @field_validator("title", "company_name", "location", "currency")
+    @field_validator("title", "location", "currency")
     @classmethod
     def strip_text(cls, v: str) -> str:
         return v.strip()
+
+    @field_validator("company_name")
+    @classmethod
+    def strip_company(cls, v: str | None) -> str | None:
+        return v.strip() if v is not None else None
 
     @model_validator(mode="after")
     def check_ranges(self) -> "JobCreate":

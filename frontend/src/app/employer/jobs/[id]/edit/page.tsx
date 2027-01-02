@@ -7,6 +7,7 @@ import JobForm from "@/components/JobForm";
 import { LinkButton } from "@/components/ui/button";
 import {
   ApiError,
+  getEmployerProfile,
   getJob,
   updateJob,
   type Job,
@@ -24,6 +25,7 @@ function EditJobContent() {
   const { user, loading: authLoading } = useAuth();
   const { toast } = useToast();
   const [job, setJob] = useState<Job | null>(null);
+  const [companyName, setCompanyName] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState<string | null>(null);
 
@@ -41,12 +43,16 @@ function EditJobContent() {
     if (!user) return;
     async function load() {
       try {
-        const data = await getJob(params.id);
+        const [data, profile] = await Promise.all([
+          getJob(params.id),
+          getEmployerProfile().catch(() => null),
+        ]);
         if (data.employer_id !== user!.id) {
           setLoadError("Job not found");
           return;
         }
         setJob(data);
+        setCompanyName(profile?.company_name?.trim() || data.company_name);
       } catch (err) {
         if (err instanceof ApiError && err.status === 404) {
           setLoadError("Job not found");
@@ -103,6 +109,7 @@ function EditJobContent() {
 
       {job && job.status === "active" && (
         <JobForm
+          lockedCompanyName={companyName ?? job.company_name}
           submitLabel="Save changes"
           initial={{
             title: job.title,
